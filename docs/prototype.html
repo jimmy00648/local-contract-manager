@@ -1,0 +1,2082 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>契盾本地版 · 智能合同与资金风控系统（高保真交互原型 v1.0）</title>
+<style>
+  :root {
+    --bg-app: #f4f6f9;
+    --bg-card: #ffffff;
+    --bg-sidebar: #0f172a;
+    --bg-sidebar-hover: #1e293b;
+    --bg-sidebar-active: #312e81;
+    --border: #e2e8f0;
+    --border-strong: #cbd5e1;
+    --text-main: #0f172a;
+    --text-secondary: #475569;
+    --text-muted: #64748b;
+    --primary: #4f46e5;
+    --primary-hover: #4338ca;
+    --primary-soft: #eef2ff;
+    --emerald: #059669;
+    --emerald-soft: #ecfdf5;
+    --amber: #d97706;
+    --amber-soft: #fffbeb;
+    --rose: #e11d48;
+    --rose-soft: #fff1f2;
+    --sky: #0284c7;
+    --sky-soft: #f0f9ff;
+    --radius: 10px;
+    --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+    --shadow-md: 0 4px 12px rgba(15, 23, 42, 0.08);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
+    background: var(--bg-app);
+    color: var(--text-main);
+    font-size: 14px;
+    line-height: 1.5;
+    display: flex;
+    height: 100vh;
+    overflow: hidden;
+  }
+  .num { font-variant-numeric: tabular-nums; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+
+  /* Sidebar */
+  .sidebar {
+    width: 236px;
+    background: var(--bg-sidebar);
+    color: #e2e8f0;
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    border-right: 1px solid #1e293b;
+  }
+  .brand {
+    padding: 20px 18px 16px;
+    border-bottom: 1px solid rgba(255,255,255,0.08);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .brand-logo {
+    width: 34px; height: 34px; border-radius: 9px;
+    background: linear-gradient(135deg, #6366f1, #06b6d4);
+    display: flex; align-items: center; justify-content: center;
+    font-weight: 800; font-size: 16px; color: #fff; flex-shrink: 0;
+  }
+  .brand-title { font-weight: 700; font-size: 15px; color: #fff; letter-spacing: 0.2px; }
+  .brand-sub { font-size: 11px; color: #94a3b8; }
+
+  .nav-list { padding: 12px 10px; flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+  .nav-section { font-size: 11px; color: #64748b; padding: 10px 10px 4px; text-transform: uppercase; letter-spacing: 0.6px; }
+  .nav-item {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 10px 12px; border-radius: 8px; cursor: pointer;
+    color: #cbd5e1; transition: all 0.15s; font-weight: 500; user-select: none;
+  }
+  .nav-item:hover { background: var(--bg-sidebar-hover); color: #fff; }
+  .nav-item.active { background: var(--primary); color: #fff; box-shadow: 0 2px 8px rgba(79,70,229,0.35); }
+  .nav-left { display: flex; align-items: center; gap: 10px; }
+  .nav-badge {
+    background: rgba(255,255,255,0.14); color: #fff; font-size: 11px;
+    padding: 1px 7px; border-radius: 99px; font-weight: 600;
+  }
+  .nav-badge.danger { background: var(--rose); }
+  .sidebar-footer {
+    padding: 12px 14px; border-top: 1px solid rgba(255,255,255,0.08);
+    font-size: 12px; color: #94a3b8;
+  }
+  .status-dot { width: 8px; height: 8px; border-radius: 50%; background: #10b981; display: inline-block; margin-right: 6px; }
+
+  /* Main Area */
+  .main-wrap { flex: 1; display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
+  .topbar {
+    height: 58px; background: var(--bg-card); border-bottom: 1px solid var(--border);
+    padding: 0 24px; display: flex; align-items: center; justify-content: space-between;
+    flex-shrink: 0; gap: 16px;
+  }
+  .topbar-left { display: flex; align-items: center; gap: 14px; }
+  .page-title { font-size: 17px; font-weight: 700; color: var(--text-main); }
+  .proto-pill {
+    font-size: 11px; background: var(--primary-soft); color: var(--primary);
+    padding: 2px 8px; border-radius: 99px; font-weight: 600; border: 1px solid #c7d2fe;
+  }
+  .topbar-right { display: flex; align-items: center; gap: 10px; }
+  .model-pill {
+    display: flex; align-items: center; gap: 6px; padding: 5px 11px;
+    border-radius: 99px; background: #f8fafc; border: 1px solid var(--border);
+    font-size: 12px; color: var(--text-secondary); cursor: pointer; transition: 0.15s;
+  }
+  .model-pill:hover { border-color: var(--primary); color: var(--primary); }
+  .entity-select {
+    padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border);
+    background: #fff; font-size: 12.5px; color: var(--text-main); outline: none;
+  }
+
+  .content { flex: 1; overflow-y: auto; padding: 20px 24px 36px; }
+  .view { display: none; }
+  .view.active { display: block; animation: fadeIn 0.18s ease; }
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+
+  /* Common UI components */
+  .card {
+    background: var(--bg-card); border: 1px solid var(--border);
+    border-radius: var(--radius); box-shadow: var(--shadow-sm);
+  }
+  .card-header {
+    padding: 14px 18px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  }
+  .card-title { font-weight: 700; font-size: 14.5px; display: flex; align-items: center; gap: 8px; }
+  .card-body { padding: 16px 18px; }
+
+  .grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 18px; }
+  .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+  @media (max-width: 1180px) { .grid-4 { grid-template-columns: repeat(2, 1fr); } }
+
+  .kpi-card { padding: 16px 18px; }
+  .kpi-label { font-size: 12.5px; color: var(--text-muted); margin-bottom: 6px; display: flex; justify-content: space-between; }
+  .kpi-val { font-size: 24px; font-weight: 800; color: var(--text-main); letter-spacing: -0.5px; }
+  .kpi-sub { font-size: 12px; color: var(--text-muted); margin-top: 6px; }
+
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    padding: 7px 14px; border-radius: 7px; font-size: 13px; font-weight: 600;
+    cursor: pointer; border: 1px solid transparent; transition: all 0.15s; white-space: nowrap;
+  }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn-primary { background: var(--primary); color: #fff; }
+  .btn-primary:hover:not(:disabled) { background: var(--primary-hover); }
+  .btn-emerald { background: var(--emerald); color: #fff; }
+  .btn-emerald:hover:not(:disabled) { background: #047857; }
+  .btn-rose { background: var(--rose); color: #fff; }
+  .btn-rose:hover:not(:disabled) { background: #be123c; }
+  .btn-amber { background: var(--amber); color: #fff; }
+  .btn-outline { background: #fff; border-color: var(--border-strong); color: var(--text-main); }
+  .btn-outline:hover:not(:disabled) { background: #f8fafc; border-color: #94a3b8; }
+  .btn-ghost { background: transparent; color: var(--text-secondary); }
+  .btn-ghost:hover { background: #f1f5f9; color: var(--text-main); }
+  .btn-sm { padding: 5px 10px; font-size: 12px; }
+
+  .badge {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 2px 8px; border-radius: 99px; font-size: 11.5px; font-weight: 600;
+  }
+  .badge-indigo { background: var(--primary-soft); color: var(--primary); }
+  .badge-emerald { background: var(--emerald-soft); color: var(--emerald); }
+  .badge-amber { background: var(--amber-soft); color: var(--amber); }
+  .badge-rose { background: var(--rose-soft); color: var(--rose); }
+  .badge-sky { background: var(--sky-soft); color: var(--sky); }
+  .badge-slate { background: #f1f5f9; color: #475569; }
+
+  /* Tabs */
+  .tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--border); margin-bottom: 16px; }
+  .tab-btn {
+    padding: 9px 16px; border: none; background: none; cursor: pointer;
+    font-size: 13.5px; font-weight: 600; color: var(--text-muted);
+    border-bottom: 2px solid transparent; margin-bottom: -1px; transition: 0.15s;
+  }
+  .tab-btn:hover { color: var(--text-main); }
+  .tab-btn.active { color: var(--primary); border-bottom-color: var(--primary); }
+
+  /* Tables */
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th {
+    text-align: left; padding: 10px 12px; background: #f8fafc; color: var(--text-muted);
+    font-weight: 600; border-bottom: 1px solid var(--border); white-space: nowrap;
+  }
+  td { padding: 11px 12px; border-bottom: 1px solid #f1f5f9; vertical-align: middle; }
+  tr:hover td { background: #fafbff; }
+
+  /* Progress bar */
+  .prog-track { width: 96px; height: 7px; background: #e2e8f0; border-radius: 99px; overflow: hidden; display: inline-block; vertical-align: middle; margin-right: 6px; }
+  .prog-fill { height: 100%; border-radius: 99px; background: var(--primary); }
+  .prog-fill.warn { background: var(--amber); }
+  .prog-fill.danger { background: var(--rose); }
+  .prog-fill.done { background: var(--emerald); }
+
+  /* Form controls */
+  .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+  .form-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .field { display: flex; flex-direction: column; gap: 5px; }
+  .field.full { grid-column: 1 / -1; }
+  .field label { font-size: 12.5px; font-weight: 600; color: var(--text-secondary); }
+  .input, select.input, textarea.input {
+    width: 100%; padding: 8px 10px; border: 1px solid var(--border-strong);
+    border-radius: 7px; font-size: 13px; color: var(--text-main); background: #fff;
+    outline: none; font-family: inherit;
+  }
+  .input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(79,70,229,0.12); }
+
+  /* Review Split Workspace */
+  .review-layout { display: grid; grid-template-columns: 270px 1fr; gap: 16px; min-height: calc(100vh - 125px); }
+  .queue-item {
+    padding: 12px; border: 1px solid var(--border); border-radius: 8px;
+    cursor: pointer; margin-bottom: 8px; background: #fff; transition: 0.15s;
+  }
+  .queue-item:hover { border-color: #a5b4fc; }
+  .queue-item.active { border-color: var(--primary); background: var(--primary-soft); }
+  .review-split { display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 14px; }
+  .doc-paper {
+    background: #fff; border: 1px solid var(--border); border-radius: 8px;
+    padding: 20px 22px; max-height: calc(100vh - 265px); overflow-y: auto;
+    font-size: 13.5px; line-height: 1.85;
+  }
+  .clause-block { padding: 8px 10px; border-radius: 6px; margin-bottom: 10px; border-left: 3px solid transparent; transition: 0.2s; }
+  .clause-block.hl-high { background: #fff1f2; border-left-color: var(--rose); }
+  .clause-block.hl-med { background: #fffbeb; border-left-color: var(--amber); }
+  .clause-block.hl-ok { background: #ecfdf5; border-left-color: var(--emerald); }
+  .clause-block.focused { box-shadow: 0 0 0 2px var(--primary); }
+
+  .risk-list { max-height: calc(100vh - 265px); overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding-right: 2px; }
+  .risk-card {
+    border: 1px solid var(--border); border-radius: 8px; padding: 13px 14px; background: #fff;
+    border-left: 4px solid var(--amber);
+  }
+  .risk-card.sev-high { border-left-color: var(--rose); }
+  .risk-card.sev-low { border-left-color: var(--sky); }
+  .risk-card.resolved { border-left-color: var(--emerald); background: #f8fffb; }
+  .risk-card.ignored { border-left-color: #94a3b8; opacity: 0.82; background: #f8fafc; }
+
+  .diff-del { background: #ffe4e6; color: #9f1239; text-decoration: line-through; padding: 1px 4px; border-radius: 3px; }
+  .diff-add { background: #dcfce7; color: #166534; font-weight: 600; padding: 1px 4px; border-radius: 3px; }
+
+  /* Alert boxes */
+  .alert {
+    padding: 12px 14px; border-radius: 8px; border: 1px solid; margin-bottom: 12px;
+    display: flex; gap: 10px; align-items: flex-start; font-size: 13px;
+  }
+  .alert-rose { background: var(--rose-soft); border-color: #fecdd3; color: #9f1239; }
+  .alert-amber { background: var(--amber-soft); border-color: #fde68a; color: #92400e; }
+  .alert-emerald { background: var(--emerald-soft); border-color: #a7f3d0; color: #065f46; }
+  .alert-indigo { background: var(--primary-soft); border-color: #c7d2fe; color: #3730a3; }
+
+  /* Upload zone */
+  .dropzone {
+    border: 2px dashed #cbd5e1; border-radius: 10px; padding: 24px;
+    text-align: center; background: #fafbff; transition: 0.15s;
+  }
+  .dropzone:hover { border-color: var(--primary); background: var(--primary-soft); }
+
+  /* Toast & Modal */
+  .toast-wrap { position: fixed; right: 20px; bottom: 20px; z-index: 9999; display: flex; flex-direction: column; gap: 8px; }
+  .toast {
+    background: #0f172a; color: #fff; padding: 11px 16px; border-radius: 8px;
+    box-shadow: var(--shadow-md); font-size: 13px; display: flex; align-items: center; gap: 8px;
+    animation: fadeIn 0.2s ease;
+  }
+  .modal-backdrop {
+    position: fixed; inset: 0; background: rgba(15, 23, 42, 0.5);
+    display: none; align-items: center; justify-content: center; z-index: 999;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal {
+    background: #fff; border-radius: 12px; width: 520px; max-width: 92vw;
+    box-shadow: 0 20px 50px rgba(0,0,0,0.2); overflow: hidden;
+  }
+  .modal-head { padding: 16px 20px; border-bottom: 1px solid var(--border); font-weight: 700; font-size: 15px; display: flex; justify-content: space-between; }
+  .modal-body { padding: 18px 20px; }
+  .modal-foot { padding: 12px 20px; border-top: 1px solid var(--border); background: #f8fafc; display: flex; justify-content: flex-end; gap: 8px; }
+
+  .switch { position: relative; display: inline-block; width: 40px; height: 22px; }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .slider {
+    position: absolute; cursor: pointer; inset: 0; background: #cbd5e1;
+    transition: .2s; border-radius: 99px;
+  }
+  .slider:before {
+    position: absolute; content: ""; height: 16px; width: 16px; left: 3px; bottom: 3px;
+    background: white; transition: .2s; border-radius: 50%;
+  }
+  input:checked + .slider { background: var(--primary); }
+  input:checked + .slider:before { transform: translateX(18px); }
+</style>
+</head>
+<body>
+
+<!-- Sidebar -->
+<aside class="sidebar">
+  <div class="brand">
+    <div class="brand-logo">契</div>
+    <div>
+      <div class="brand-title">契盾 · 本地合同管家</div>
+      <div class="brand-sub">127.0.0.1:8000 · 单机版</div>
+    </div>
+  </div>
+
+  <nav class="nav-list">
+    <div class="nav-section">核心工作流</div>
+    <div class="nav-item active" data-view="dashboard" onclick="switchView('dashboard')">
+      <span class="nav-left">📊 工作台与预警</span>
+      <span class="nav-badge danger" id="nav-alert-count">4</span>
+    </div>
+    <div class="nav-item" data-view="review" onclick="switchView('review')">
+      <span class="nav-left">📝 盖章前审批</span>
+      <span class="nav-badge" id="nav-review-count">2</span>
+    </div>
+    <div class="nav-item" data-view="archive" onclick="switchView('archive')">
+      <span class="nav-left">🏛️ 合同归档与比对</span>
+    </div>
+    <div class="nav-item" data-view="finance" onclick="switchView('finance')">
+      <span class="nav-left">💳 付款申请 / 收款</span>
+      <span class="nav-badge" id="nav-pay-count">1</span>
+    </div>
+
+    <div class="nav-section">台账与配置</div>
+    <div class="nav-item" data-view="reports" onclick="switchView('reports')">
+      <span class="nav-left">📑 统计报表与台账</span>
+    </div>
+    <div class="nav-item" data-view="settings" onclick="switchView('settings')">
+      <span class="nav-left">⚙️ 系统与模型设置</span>
+    </div>
+  </nav>
+
+  <div class="sidebar-footer">
+    <div><span class="status-dot"></span>SQLite 本地库正常</div>
+    <div style="margin-top:4px;font-size:11px;">上次备份：今日 09:00（本地 data/）</div>
+  </div>
+</aside>
+
+<!-- Main Workspace -->
+<div class="main-wrap">
+  <header class="topbar">
+    <div class="topbar-left">
+      <span class="page-title" id="topbar-title">工作台与风险预警</span>
+      <span class="proto-pill">高保真交互原型 · HLD v1.0</span>
+    </div>
+    <div class="topbar-right">
+      <select class="entity-select" id="global-entity-filter" onchange="renderAll()">
+        <option value="ALL">全部我方主体（2家）</option>
+        <option value="星辰科技有限公司">星辰科技有限公司（主）</option>
+        <option value="星辰数智软件有限公司">星辰数智软件有限公司</option>
+      </select>
+      <div class="model-pill" onclick="switchView('settings')" title="点击切换大模型或 OCR 引擎">
+        <span class="status-dot" style="margin:0;"></span>
+        <span id="topbar-model-label">DeepSeek-V3 (API) · RapidOCR</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="content">
+
+    <!-- ==================== VIEW 1: DASHBOARD ==================== -->
+    <section id="view-dashboard" class="view active">
+      <div class="grid-4" id="dashboard-kpis"></div>
+
+      <div class="grid-2" style="margin-bottom:16px;">
+        <div class="card">
+          <div class="card-header">
+            <span class="card-title">⚡ 快捷入口（一步启动业务流）</span>
+          </div>
+          <div class="card-body" style="display:flex;flex-wrap:wrap;gap:10px;">
+            <button class="btn btn-primary" onclick="switchView('review')">📝 上传待审合同（盖章前）</button>
+            <button class="btn btn-emerald" onclick="switchView('archive')">🏛️ 上传盖章件比对归档</button>
+            <button class="btn btn-outline" onclick="switchView('finance')">💳 扫描录入付款申请</button>
+            <button class="btn btn-outline" onclick="switchView('reports')">📥 导出本月财务台账 Excel</button>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <span class="card-title">🛡️ 本月 AI 风控防线战绩</span>
+            <span class="badge badge-emerald">运行正常</span>
+          </div>
+          <div class="card-body" style="display:flex;justify-content:space-between;font-size:13px;color:var(--text-secondary);">
+            <div>高危条款识别：<b class="num" style="color:var(--text-main);font-size:16px;">14</b> 条</div>
+            <div>盖章篡改拦截：<b class="num" style="color:var(--rose);font-size:16px;" id="stat-tamper">1</b> 次</div>
+            <div>超额/账号防诈：<b class="num" style="color:var(--amber);font-size:16px;" id="stat-pay-block">2</b> 次</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <span class="card-title">🔔 未来 30 天到期与收付款节点预警</span>
+            <span class="badge badge-amber">4 项待关注</span>
+          </div>
+          <div class="card-body" style="padding:0;">
+            <table>
+              <thead>
+                <tr><th>预警类型</th><th>关联合同 / 客商</th><th>节点日期</th><th>金额 / 说明</th></tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><span class="badge badge-rose">应付临近</span></td>
+                  <td><b>云帆供应链年度采购合同</b><div style="font-size:11.5px;color:var(--text-muted);">上海云帆供应链有限公司</div></td>
+                  <td class="num">2026-12-05</td>
+                  <td class="num" style="color:var(--rose);font-weight:700;">¥180,000.00</td>
+                </tr>
+                <tr>
+                  <td><span class="badge badge-emerald">应收提醒</span></td>
+                  <td><b>华鼎制造 ERP 实施服务合同</b><div style="font-size:11.5px;color:var(--text-muted);">苏州华鼎精密制造有限公司</div></td>
+                  <td class="num">2026-12-10</td>
+                  <td class="num" style="color:var(--emerald);font-weight:700;">¥120,000.00</td>
+                </tr>
+                <tr>
+                  <td><span class="badge badge-amber">即将到期</span></td>
+                  <td><b>高新区研发中心租赁合同</b><div style="font-size:11.5px;color:var(--text-muted);">科创园物业发展有限公司</div></td>
+                  <td class="num">2026-12-20</td>
+                  <td>距到期 22 天 · 需确认续租</td>
+                </tr>
+                <tr>
+                  <td><span class="badge badge-indigo">质保金到期</span></td>
+                  <td><b>机房精密空调维保合同</b><div style="font-size:11.5px;color:var(--text-muted);">蓝盾机电工程有限公司</div></td>
+                  <td class="num">2026-12-26</td>
+                  <td class="num">¥15,000.00 可核验退还</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <span class="card-title">📌 待处理审批与归档任务</span>
+          </div>
+          <div class="card-body" id="dashboard-todos"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 2: PRE-SEAL REVIEW ==================== -->
+    <section id="view-review" class="view">
+      <div class="review-layout">
+        <!-- Left Queue -->
+        <div class="card" style="display:flex;flex-direction:column;">
+          <div class="card-header">
+            <span class="card-title">待盖章审批队列</span>
+            <button class="btn btn-primary btn-sm" onclick="simulateNewReviewUpload()">+ 上传新合同</button>
+          </div>
+          <div class="card-body" style="padding:10px;flex:1;overflow-y:auto;" id="review-queue"></div>
+        </div>
+
+        <!-- Right Workspace -->
+        <div class="card" style="display:flex;flex-direction:column;" id="review-workspace"></div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 3: ARCHIVE & DIFF ==================== -->
+    <section id="view-archive" class="view">
+      <div class="card" style="margin-bottom:16px;">
+        <div class="card-header">
+          <span class="card-title">Step 1 · 上传盖章后合同扫描件（自动 OCR 去红章 + 检索盖章前终稿）</span>
+          <span class="badge badge-sky" id="archive-ocr-badge">当前 OCR：RapidOCR（本地 CPU + 去红章）</span>
+        </div>
+        <div class="card-body">
+          <div class="dropzone">
+            <div style="font-size:15px;font-weight:700;margin-bottom:6px;">拖拽盖章扫描件 PDF / 图片到此处，或点击下方典型场景体验完整流程</div>
+            <div style="font-size:12.5px;color:var(--text-muted);margin-bottom:14px;">系统将自动识别全文、检索“待盖章核准库”并执行双阶段防篡改智能比对</div>
+            <div style="display:flex;justify-content:center;gap:10px;flex-wrap:wrap;">
+              <button class="btn btn-rose" onclick="runArchiveScenario('tamper')">🚨 模拟场景 A：对方偷改条款的盖章件（触发高危比对）</button>
+              <button class="btn btn-emerald" onclick="runArchiveScenario('clean')">✅ 模拟场景 B：无实质差异的合规盖章件</button>
+              <button class="btn btn-outline" onclick="runArchiveScenario('no_pre')">📂 模拟场景 C：历史老合同（无盖章前审批记录）</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Archive Step 2: Diff Result -->
+      <div id="archive-diff-area" style="display:none;margin-bottom:16px;"></div>
+
+      <!-- Archive Step 3: AI Extracted Form for Human Confirmation -->
+      <div id="archive-form-area" style="display:none;"></div>
+    </section>
+
+    <!-- ==================== VIEW 4: FINANCE (PAYMENT & RECEIPT) ==================== -->
+    <section id="view-finance" class="view">
+      <div class="tabs">
+        <button class="tab-btn active" onclick="switchFinanceTab('payment', this)">💳 付款申请（扫描识别 + 四重防线）</button>
+        <button class="tab-btn" onclick="switchFinanceTab('receipt', this)">💰 轻量收款登记（应收核销）</button>
+      </div>
+
+      <!-- Payment Sub-view -->
+      <div id="finance-tab-payment">
+        <div class="grid-2" style="margin-bottom:16px;">
+          <!-- Left: Scan & Form -->
+          <div class="card">
+            <div class="card-header">
+              <span class="card-title">扫描 / 上传付款申请单</span>
+              <div style="display:flex;gap:6px;">
+                <button class="btn btn-emerald btn-sm" onclick="simulatePaymentScan('normal')">📄 模拟正常付款单</button>
+                <button class="btn btn-rose btn-sm" onclick="simulatePaymentScan('fraud_over')">🚨 模拟超额+账号不符单</button>
+              </div>
+            </div>
+            <div class="card-body">
+              <div class="form-grid">
+                <div class="field full">
+                  <label>匹配归档付款合同 *</label>
+                  <select class="input" id="pay-contract-id" onchange="updateScheduleOptions();recalcPaymentGuard()"></select>
+                </div>
+                <div class="field">
+                  <label>对应付款节点（可选）</label>
+                  <select class="input" id="pay-schedule-id" onchange="recalcPaymentGuard()"></select>
+                </div>
+                <div class="field">
+                  <label>本次申请金额（元）*</label>
+                  <input type="number" class="input num" id="pay-amount" placeholder="0.00" oninput="recalcPaymentGuard()" />
+                </div>
+                <div class="field">
+                  <label>单据识别：收款单位全称 *</label>
+                  <input type="text" class="input" id="pay-payee" oninput="recalcPaymentGuard()" />
+                </div>
+                <div class="field">
+                  <label>单据识别：收款银行账号 *</label>
+                  <input type="text" class="input num" id="pay-bank" oninput="recalcPaymentGuard()" />
+                </div>
+                <div class="field">
+                  <label>申请人 / 部门</label>
+                  <input type="text" class="input" id="pay-applicant" value="采购部 · 李明" />
+                </div>
+                <div class="field">
+                  <label>申请日期</label>
+                  <input type="date" class="input" id="pay-date" value="2026-11-28" />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right: Real-time 4-Layer Guardrail -->
+          <div class="card" style="display:flex;flex-direction:column;">
+            <div class="card-header">
+              <span class="card-title">🛡️ 实时四重财务风控防线校验</span>
+              <span id="guard-summary-badge" class="badge badge-slate">待录入</span>
+            </div>
+            <div class="card-body" style="flex:1;" id="payment-guard-panel">
+              <div style="color:var(--text-muted);text-align:center;padding:36px 12px;">
+                请点击上方“模拟正常付款单”或“模拟超额+账号不符单”，也可手工修改左侧金额/账号实时触发防线校验。
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Payment Applications Table -->
+        <div class="card">
+          <div class="card-header">
+            <span class="card-title">近期付款申请与打款执行记录</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>申请单号</th><th>关联合同</th><th>收款单位</th><th>本次申请金额</th>
+                  <th>风控状态</th><th>当前状态</th><th>操作</th>
+                </tr>
+              </thead>
+              <tbody id="payment-list-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Receipt Sub-view -->
+      <div id="finance-tab-receipt" style="display:none;">
+        <div class="grid-2" style="margin-bottom:16px;">
+          <div class="card">
+            <div class="card-header"><span class="card-title">💰 登记客户回款（关联收款合同）</span></div>
+            <div class="card-body">
+              <div class="form-grid">
+                <div class="field full">
+                  <label>选择收款合同 *</label>
+                  <select class="input" id="rec-contract-id"></select>
+                </div>
+                <div class="field">
+                  <label>本次到账金额（元）*</label>
+                  <input type="number" class="input num" id="rec-amount" value="120000" />
+                </div>
+                <div class="field">
+                  <label>实际到账日期 *</label>
+                  <input type="date" class="input" id="rec-date" value="2026-11-28" />
+                </div>
+                <div class="field full">
+                  <label>回款备注 / 银行回单号</label>
+                  <input type="text" class="input" id="rec-note" value="招行回单 20261128-8821（验收阶段款）" />
+                </div>
+              </div>
+              <div style="margin-top:14px;text-align:right;">
+                <button class="btn btn-emerald" onclick="submitReceipt()">✅ 确认登记收款并回写客户台账</button>
+              </div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-header"><span class="card-title">近期收款核销记录</span></div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>到账日期</th><th>收款合同 / 客户</th><th>实收金额</th><th>备注</th></tr></thead>
+                <tbody id="receipt-list-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 5: REPORTS & LEDGERS ==================== -->
+    <section id="view-reports" class="view">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:10px;">
+        <div class="tabs" style="margin-bottom:0;border-bottom:none;">
+          <button class="tab-btn active" onclick="switchReportTab('contracts', this)">📄 合同台账</button>
+          <button class="tab-btn" onclick="switchReportTab('payments', this)">💸 收付款台账</button>
+          <button class="tab-btn" onclick="switchReportTab('counterparties', this)">🏢 客户 / 供应商台账</button>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <input type="text" class="input" id="report-search" placeholder="搜索合同号/名称/客商..." style="width:220px;" oninput="renderReports()" />
+          <select class="input" id="report-dir-filter" style="width:130px;" onchange="renderReports()">
+            <option value="ALL">全部方向</option>
+            <option value="payable">仅付款合同</option>
+            <option value="receivable">仅收款合同</option>
+          </select>
+          <button class="btn btn-emerald" onclick="exportCurrentLedgerCSV()">📥 导出 Excel (CSV)</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="table-wrap" id="report-table-container"></div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 6: SETTINGS ==================== -->
+    <section id="view-settings" class="view">
+      <div class="tabs">
+        <button class="tab-btn active" onclick="switchSettingsTab('ai', this)">🤖 大模型与 OCR 配置</button>
+        <button class="tab-btn" onclick="switchSettingsTab('entities', this)">🏢 我方主体管理</button>
+        <button class="tab-btn" onclick="switchSettingsTab('rules', this)">⚖️ 企业审查红线库</button>
+        <button class="tab-btn" onclick="switchSettingsTab('ops', this)">🔒 安全与一键备份</button>
+      </div>
+
+      <!-- Settings Tab 1: AI & OCR -->
+      <div id="settings-tab-ai" class="grid-2">
+        <div class="card">
+          <div class="card-header"><span class="card-title">文本推理大模型（审查 / 比对分级 / 要素抽取）</span></div>
+          <div class="card-body">
+            <div class="form-grid">
+              <div class="field full">
+                <label>模型运行模式</label>
+                <select class="input" id="cfg-llm-mode" onchange="onLlmModeChange()">
+                  <option value="api">外部云端 API（OpenAI 兼容协议）</option>
+                  <option value="local">本地私有模型（Ollama / LM Studio / vLLM）</option>
+                </select>
+              </div>
+              <div class="field full">
+                <label>服务商 / 接口地址（Base URL）</label>
+                <input class="input num" id="cfg-llm-url" value="https://api.deepseek.com/v1" />
+              </div>
+              <div class="field">
+                <label>模型名称（Model ID）</label>
+                <input class="input num" id="cfg-llm-model" value="deepseek-chat" />
+              </div>
+              <div class="field">
+                <label>API Key（本地模式可留空）</label>
+                <input type="password" class="input" id="cfg-llm-key" value="sk-demo-xxxxxxxxxxxx" />
+              </div>
+              <div class="field full" style="flex-direction:row;align-items:center;justify-content:space-between;background:#f8fafc;padding:10px 12px;border-radius:8px;border:1px solid var(--border);">
+                <div>
+                  <div style="font-weight:600;font-size:13px;">外部 API 敏感字段脱敏（可选）</div>
+                  <div style="font-size:11.5px;color:var(--text-muted);">发送前自动隐藏银行账号、身份证与手机号，返回后本地还原（默认关闭）</div>
+                </div>
+                <label class="switch"><input type="checkbox" id="cfg-mask" /><span class="slider"></span></label>
+              </div>
+            </div>
+            <div style="margin-top:14px;display:flex;gap:8px;">
+              <button class="btn btn-primary" onclick="saveAiConfig()">💾 保存配置</button>
+              <button class="btn btn-outline" onclick="testLlmConnection()">⚡ 测试模型连通性</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header"><span class="card-title">扫描件 OCR 与版面解析引擎</span></div>
+          <div class="card-body">
+            <div class="form-grid">
+              <div class="field full">
+                <label>默认 OCR 路线（分级可插拔）</label>
+                <select class="input" id="cfg-ocr-engine" onchange="saveAiConfig()">
+                  <option value="RapidOCR">RapidOCR 本地 CPU 引擎（默认 · 零显卡 + 红色印章通道抑制）</option>
+                  <option value="VLM">视觉大模型 VLM（如 Qwen-VL API / Ollama 视觉模型 · 疑难扫描件增强）</option>
+                  <option value="PaddleOCR">PaddleOCR / MinerU 高精度离线引擎（需本地扩展包）</option>
+                </select>
+              </div>
+              <div class="field full" style="flex-direction:row;align-items:center;justify-content:space-between;background:#f8fafc;padding:10px 12px;border-radius:8px;border:1px solid var(--border);">
+                <div>
+                  <div style="font-weight:600;font-size:13px;">自动红色印章通道抑制（去红章预处理）</div>
+                  <div style="font-size:11.5px;color:var(--text-muted);">识别被公章压盖的金额与条款文字，并单独检测签署页是否已盖章</div>
+                </div>
+                <label class="switch"><input type="checkbox" checked /><span class="slider"></span></label>
+              </div>
+            </div>
+            <div class="alert alert-indigo" style="margin-top:14px;margin-bottom:0;">
+              💡 <b>硬件友好提示：</b>当前采用 RapidOCR + OpenCV 去红章方案，在普通无独显财务办公电脑（8GB 内存）上即可流畅运行；遇到极模糊手写扫描件时可临时切换至视觉大模型。
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Settings Tab 2: Our Entities -->
+      <div id="settings-tab-entities" style="display:none;" class="card">
+        <div class="card-header">
+          <span class="card-title">我方签约主体管理（支持主公司 + 关联公司/子公司）</span>
+          <button class="btn btn-primary btn-sm" onclick="addNewOurEntity()">+ 新增我方主体</button>
+        </div>
+        <div class="card-body" id="entities-list-wrap"></div>
+      </div>
+
+      <!-- Settings Tab 3: Company Redlines -->
+      <div id="settings-tab-rules" style="display:none;" class="grid-2">
+        <div class="card">
+          <div class="card-header"><span class="card-title">内置中国商事合同通用红线（YAML 规则引擎）</span></div>
+          <div class="card-body" style="display:flex;flex-direction:column;gap:10px;">
+            <label style="display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border:1px solid var(--border);border-radius:7px;">
+              <span><b>金额大小写一致性核验</b><div style="font-size:11.5px;color:var(--text-muted);">自动比对阿拉伯数字与汉字大写金额</div></span>
+              <input type="checkbox" checked />
+            </label>
+            <label style="display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border:1px solid var(--border);border-radius:7px;">
+              <span><b>必备财税要素缺失检查</b><div style="font-size:11.5px;color:var(--text-muted);">检查是否写明含税/不含税、专票税率及开票时点</div></span>
+              <input type="checkbox" checked />
+            </label>
+            <label style="display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border:1px solid var(--border);border-radius:7px;">
+              <span><b>单方无限违约责任 / 隐性自动续约检测</b><div style="font-size:11.5px;color:var(--text-muted);">识别未设上限的违约金与静默续期条款</div></span>
+              <input type="checkbox" checked />
+            </label>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-header"><span class="card-title">本公司专属审查偏好（自然语言指令）</span></div>
+          <div class="card-body">
+            <textarea class="input" rows="8">1. 采购类合同：预付款原则上不超过 30%，尾款需绑定验收合格与 13% 增值税专用发票到齐。
+2. 销售类合同：交付验收期约定超过 15 个工作日视为默认验收通过。
+3. 争议解决：优先约定“我方所在地人民法院诉讼管辖”，不接受对方所在地仲裁。
+4. 质保期：采购设备质保期不得低于 12 个月，且留存 5%-10% 质保金。</textarea>
+            <div style="margin-top:10px;text-align:right;">
+              <button class="btn btn-primary btn-sm" onclick="showToast('已保存企业专属审查偏好，将自动注入后续 AI 审阅上下文')">💾 保存偏好</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Settings Tab 4: Security & Backup -->
+      <div id="settings-tab-ops" style="display:none;" class="grid-2">
+        <div class="card">
+          <div class="card-header"><span class="card-title">🔒 本地访问安全</span></div>
+          <div class="card-body">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
+              <div>
+                <div style="font-weight:600;">启用本地访问密码锁</div>
+                <div style="font-size:12px;color:var(--text-muted);">防止多人共用办公电脑时误看合同与付款台账</div>
+              </div>
+              <label class="switch"><input type="checkbox" id="cfg-pwd-lock" onchange="showToast(this.checked ? '已开启本地访问密码保护' : '已关闭本地访问密码（免密直进）')" /><span class="slider"></span></label>
+            </div>
+            <div class="field">
+              <label>单机数据目录（不可直接修改，备份即拷贝此目录）</label>
+              <input class="input num" readonly value="./data/  (SQLite contract.db + files/ 共 128.4 MB)" />
+            </div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-header"><span class="card-title">📦 一键数据备份与恢复</span></div>
+          <div class="card-body">
+            <p style="font-size:13px;color:var(--text-secondary);margin-bottom:14px;">
+              将 <code>contract.db</code> 数据库与所有上传的合同扫描件、付款申请单原件打包为带时间戳的 <code>.zip</code> 归档，建议每月拷贝至 U 盘或公司网盘留存。
+            </p>
+            <div style="display:flex;gap:10px;">
+              <button class="btn btn-primary" onclick="showToast('✅ 已生成本地备份包：contract-backup-20261128.zip (128.4 MB)')">📦 一键打包备份 (.zip)</button>
+              <button class="btn btn-outline" onclick="showToast('请选择历史 .zip 备份包以校验并恢复（原型演示）')">♻️ 从备份包恢复</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+</div>
+
+<!-- Force Save Override Modal -->
+<div class="modal-backdrop" id="override-modal">
+  <div class="modal">
+    <div class="modal-head">
+      <span>⚠️ 忽略盖章差异并强制保存确认</span>
+      <span style="cursor:pointer;" onclick="closeOverrideModal()">✕</span>
+    </div>
+    <div class="modal-body">
+      <div class="alert alert-rose">
+        系统检测到 <b>2 处实质性条款差异</b>（付款比例与违约责任与盖章前核准稿不一致）。强制保存将在合同台账永久打标 <b>「盖章差异强存」</b> 并记录审计原因。
+      </div>
+      <div class="field">
+        <label>强制保存原因（必填）*</label>
+        <textarea class="input" id="override-reason-input" rows="3" placeholder="例如：已向张总汇报，因急单特批同意对方修改后的付款比例..."></textarea>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-outline" onclick="closeOverrideModal()">取消</button>
+      <button class="btn btn-rose" onclick="confirmForceSaveArchive()">确认强制归档并进入要素核对</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast-wrap" id="toast-wrap"></div>
+
+<script>
+// ==================== MOCK STATE (LIVE INTERACTIVE) ====================
+const state = {
+  ourEntities: [
+    { id: 1, name: '星辰科技有限公司', taxId: '91310115MA1K48902X', isDefault: true },
+    { id: 2, name: '星辰数智软件有限公司', taxId: '91320594MA2193841Q', isDefault: false }
+  ],
+  preSealContracts: [
+    {
+      id: 'REV-001',
+      title: '2026年度云服务器托管与运维服务协议',
+      ourEntity: '星辰科技有限公司',
+      counterparty: '极光云计算股份有限公司',
+      direction: 'payable',
+      version: 1,
+      status: 'reviewing', // reviewing | pending_revision | approved_pre_seal
+      hasV2Diff: false,
+      clauses: [
+        { id: 'c1', ref: '第一条 服务内容与期限', text: '乙方为甲方提供华东二区高可用服务器集群托管服务，服务期限 12 个月，到期前 30 日甲方未书面提出解约的，本协议自动按原条件续期 12 个月。' },
+        { id: 'c2', ref: '第二条 合同金额与付款方式', text: '本合同总费用为人民币 240,000 元（大写：贰拾肆万元整），未明确是否含增值税。甲方应于签约后 3 个工作日内一次性支付 100% 全部费用。' },
+        { id: 'c3', ref: '第六条 违约与赔偿责任', text: '如甲方逾期付款，每逾期一日按合同总额的千分之五支付违约金；因乙方机房故障导致服务中断的，乙方不承担任何间接或直接赔偿责任。' },
+        { id: 'c4', ref: '第九条 争议解决', text: '因履行本协议发生争议，双方协商不成的，提交乙方所在地仲裁委员会仲裁。' }
+      ],
+      v2Clauses: [
+        { id: 'c1', ref: '第一条 服务内容与期限', text: '乙方为甲方提供华东二区高可用服务器集群托管服务，服务期限 12 个月，到期自动终止，如需续约须双方另行签订书面协议。', diffHtml: '乙方为甲方提供华东二区高可用服务器集群托管服务，服务期限 12 个月，<span class="diff-del">到期前 30 日甲方未书面提出解约的，本协议自动按原条件续期 12 个月</span><span class="diff-add">到期自动终止，如需续约须双方另行签订书面协议</span>。' },
+        { id: 'c2', ref: '第二条 合同金额与付款方式', text: '本合同含税总费用为人民币 240,000 元（含 6% 增值税专用发票）。甲方于签约后付 30% 预付款，上线验收合格且收到专票后付 60%，满 1 年质保期无故障付 10%。', diffHtml: '本合同<span class="diff-add">含税</span>总费用为人民币 240,000 元（<span class="diff-del">未明确是否含增值税</span><span class="diff-add">含 6% 增值税专用发票</span>）。甲方于<span class="diff-del">签约后 3 个工作日内一次性支付 100% 全部费用</span><span class="diff-add">签约后付 30% 预付款，上线验收合格且收到专票后付 60%，满 1 年质保期无故障付 10%</span>。' },
+        { id: 'c3', ref: '第六条 违约与赔偿责任', text: '如甲方逾期付款，每逾期一日按逾期未付金额的万分之五支付违约金；因乙方故障导致月度 SLA 低于 99.9% 的，乙方应按比例退还服务费并赔偿直接损失。', diffHtml: '如甲方逾期付款，每逾期一日按<span class="diff-del">合同总额的千分之五</span><span class="diff-add">逾期未付金额的万分之五</span>支付违约金；因乙方故障导致<span class="diff-del">服务中断的，乙方不承担任何间接或直接赔偿责任</span><span class="diff-add">月度 SLA 低于 99.9% 的，乙方应按比例退还服务费并赔偿直接损失</span>。' },
+        { id: 'c4', ref: '第九条 争议解决', text: '因履行本协议发生争议，双方协商不成的，提交乙方所在地仲裁委员会仲裁。' }
+      ],
+      risks: [
+        { id: 'r1', clauseId: 'c2', source: '规则引擎', severity: 'high', ref: '第二条', excerpt: '未明确是否含增值税；一次性支付 100% 全部费用', desc: '违反公司采购红线：缺失税率/专票约定，且全额预付风险极高。', suggestion: '明确“含 6% 增值税专票”，改为 30% 预付 + 60% 验收后凭票付 + 10% 尾款。', action: 'pending', ignoreReason: '' },
+        { id: 'r2', clauseId: 'c3', source: 'LLM 审查', severity: 'high', ref: '第六条', excerpt: '按合同总额千分之五计违约金；乙方故障免责', desc: '权利义务严重失衡：我方逾期罚息过高（年化182%），而对方机房宕机完全免责。', suggestion: '将逾期基数改为“逾期未付金额”且利率降至万分之五；补充乙方 SLA 低于 99.9% 的赔偿责任。', action: 'pending', ignoreReason: '' },
+        { id: 'r3', clauseId: 'c1', source: '规则引擎', severity: 'medium', ref: '第一条', excerpt: '到期前 30 日未书面解约自动续期 12 个月', desc: '隐性自动续约陷阱，易导致遗忘后被动多付一年费用。', suggestion: '改为“到期自动终止，续约须另行书面签署”。', action: 'pending', ignoreReason: '' },
+        { id: 'r4', clauseId: 'c4', source: 'LLM 审查', severity: 'low', ref: '第九条', excerpt: '提交乙方所在地仲裁委员会仲裁', desc: '管辖地对我不利，异地维权成本高（偏离公司红线）。', suggestion: '建议改为“甲方所在地人民法院诉讼管辖”。', action: 'pending', ignoreReason: '' }
+      ]
+    },
+    {
+      id: 'REV-002',
+      title: '星辰科技-云帆供应链年度采购合同',
+      ourEntity: '星辰科技有限公司',
+      counterparty: '上海云帆供应链有限公司',
+      direction: 'payable',
+      version: 2,
+      status: 'approved_pre_seal',
+      hasV2Diff: false,
+      clauses: [
+        { id: 'c1', ref: '第一条 采购标的与总额', text: '甲方采购乙方定制工业网关设备一批，含 13% 增值税总价 ¥300,000.00 元。' },
+        { id: 'c2', ref: '第三条 付款节点', text: '签约后付 30%（¥90,000），验收合格后 30 日内付 60%（¥180,000），质保满 1 年付 10%（¥30,000）。' }
+      ],
+      risks: [
+        { id: 'r21', clauseId: 'c2', source: '规则引擎', severity: 'high', ref: '第三条', excerpt: '已修改为30/60/10分期付款', desc: '原 v1 为 50% 预付，v2 已按建议修改达标。', suggestion: '已解决', action: 'resolved', ignoreReason: '' }
+      ]
+    }
+  ],
+  activeReviewId: 'REV-001',
+
+  archivedContracts: [
+    {
+      id: 'C-2026-001',
+      contractNo: 'HT-2026-018',
+      title: '云帆供应链年度采购合同',
+      ourEntity: '星辰科技有限公司',
+      category: 'main',
+      parentId: null,
+      direction: 'payable',
+      isMultiparty: false,
+      pricingMode: 'fixed_amount',
+      parties: [
+        { role: '甲方（我方）', name: '星辰科技有限公司', bank: '' },
+        { role: '乙方（供应商）', name: '上海云帆供应链有限公司', bank: '6222 0210 0198 3321 889' }
+      ],
+      subject: '工业物联网网关硬件采购 200 台',
+      originalAmount: 300000,
+      effectiveAmount: 300000,
+      paidOrReceived: 90000,
+      effectiveDate: '2026-09-01',
+      expiryDate: '2027-08-31',
+      hasPreSeal: true,
+      diffOverride: false,
+      diffOverrideReason: '',
+      schedules: [
+        { id: 'S1', name: '第1期 · 预付款 (30%)', amount: 90000, dueDate: '2026-09-10', paid: 90000 },
+        { id: 'S2', name: '第2期 · 验收款 (60%)', amount: 180000, dueDate: '2026-12-05', paid: 0 },
+        { id: 'S3', name: '第3期 · 质保金 (10%)', amount: 30000, dueDate: '2027-08-31', paid: 0 }
+      ]
+    },
+    {
+      id: 'C-2026-002',
+      contractNo: 'HT-2026-022',
+      title: '华鼎制造 ERP 实施服务合同',
+      ourEntity: '星辰数智软件有限公司',
+      category: 'main',
+      parentId: null,
+      direction: 'receivable',
+      isMultiparty: false,
+      pricingMode: 'fixed_amount',
+      parties: [
+        { role: '甲方（客户）', name: '苏州华鼎精密制造有限公司', bank: '' },
+        { role: '乙方（我方）', name: '星辰数智软件有限公司', bank: '7559 1102 8832 001' }
+      ],
+      subject: 'ERP 财务与供应链模块定制实施 + 1年运维',
+      originalAmount: 260000,
+      effectiveAmount: 300000, // 含 4 万补充协议
+      paidOrReceived: 120000,
+      effectiveDate: '2026-07-01',
+      expiryDate: '2027-06-30',
+      hasPreSeal: true,
+      diffOverride: false,
+      diffOverrideReason: '',
+      hasSupplement: true,
+      schedules: [
+        { id: 'S4', name: '第1期 · 启动款 (40%)', amount: 120000, dueDate: '2026-07-15', paid: 120000 },
+        { id: 'S5', name: '第2期 · 上线验收款 (40%)', amount: 120000, dueDate: '2026-12-10', paid: 0 },
+        { id: 'S6', name: '第3期 · 运维尾款 (20%)', amount: 60000, dueDate: '2027-06-30', paid: 0 }
+      ]
+    },
+    {
+      id: 'C-2026-003',
+      contractNo: 'HT-2026-031',
+      title: '华鼎精密硬件零配件年度框架采购协议',
+      ourEntity: '星辰科技有限公司',
+      category: 'main',
+      parentId: null,
+      direction: 'payable',
+      isMultiparty: true,
+      pricingMode: 'framework_open',
+      parties: [
+        { role: '甲方（我方）', name: '星辰科技有限公司', bank: '' },
+        { role: '乙方（供货方）', name: '苏州华鼎精密制造有限公司', bank: '3220 0066 1928 7710' },
+        { role: '丙方（物流代收方）', name: '捷达工业物流有限公司', bank: '' }
+      ],
+      subject: '定制铝合金外壳按单价供货（框架协议无固定总额）',
+      originalAmount: 0,
+      effectiveAmount: 0,
+      paidOrReceived: 48500,
+      effectiveDate: '2026-05-01',
+      expiryDate: '2027-04-30',
+      hasPreSeal: false,
+      diffOverride: false,
+      diffOverrideReason: '',
+      schedules: []
+    }
+  ],
+
+  paymentApplications: [
+    {
+      id: 'PAY-20261120-01',
+      contractId: 'C-2026-001',
+      contractTitle: '云帆供应链年度采购合同',
+      payee: '上海云帆供应链有限公司',
+      bank: '6222 0210 0198 3321 889',
+      amount: 90000,
+      date: '2026-09-09',
+      status: 'paid',
+      hasAlert: false,
+      alerts: [],
+      overrideReason: ''
+    },
+    {
+      id: 'PAY-20261125-02',
+      contractId: 'C-2026-001',
+      contractTitle: '云帆供应链年度采购合同',
+      payee: '上海云帆供应链有限公司',
+      bank: '6222 0210 0198 3321 889',
+      amount: 150000,
+      date: '2026-11-25',
+      status: 'pending', // 在途待打款
+      hasAlert: false,
+      alerts: [],
+      overrideReason: ''
+    }
+  ],
+
+  receipts: [
+    { id: 'REC-001', contractId: 'C-2026-002', contractTitle: '华鼎制造 ERP 实施服务合同', customer: '苏州华鼎精密制造有限公司', amount: 120000, date: '2026-07-14', note: '招行回单 20260714-0192（启动款）' }
+  ],
+
+  currentArchiveContext: null,
+  activeReportTab: 'contracts',
+  stats: { tamperBlocked: 1, payAlertBlocked: 2 }
+};
+
+// ==================== HELPERS ====================
+function fmtMoney(v) {
+  if (v === null || v === undefined || isNaN(v)) return '¥0.00';
+  return '¥' + Number(v).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+function showToast(msg) {
+  const wrap = document.getElementById('toast-wrap');
+  const el = document.createElement('div');
+  el.className = 'toast';
+  el.textContent = msg;
+  wrap.appendChild(el);
+  setTimeout(() => { el.style.opacity = '0'; setTimeout(() => el.remove(), 250); }, 3200);
+}
+function getFilteredArchived() {
+  const ent = document.getElementById('global-entity-filter').value;
+  return state.archivedContracts.filter(c => ent === 'ALL' || c.ourEntity === ent);
+}
+
+// ==================== NAVIGATION ====================
+const pageTitles = {
+  dashboard: '工作台与风险预警',
+  review: '盖章前合同审批（多轮修订闭环）',
+  archive: '合同归档与盖章防篡改比对',
+  finance: '资金执行（付款申请防线 / 收款登记）',
+  reports: '统计报表与三大财务台账',
+  settings: '系统与大模型配置'
+};
+function switchView(viewId) {
+  document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+  document.getElementById('view-' + viewId).classList.add('active');
+  document.querySelectorAll('.nav-item').forEach(n => n.classList.toggle('active', n.dataset.view === viewId));
+  document.getElementById('topbar-title').textContent = pageTitles[viewId];
+  renderAll();
+}
+
+// ==================== DASHBOARD ====================
+function renderDashboard() {
+  const contracts = getFilteredArchived();
+  const totalEff = contracts.reduce((s, c) => s + (c.pricingMode === 'fixed_amount' ? c.effectiveAmount : 0), 0);
+  const payableRem = contracts.filter(c => c.direction === 'payable' && c.pricingMode === 'fixed_amount')
+    .reduce((s, c) => s + Math.max(0, c.effectiveAmount - c.paidOrReceived), 0);
+  const receivableRem = contracts.filter(c => c.direction === 'receivable' && c.pricingMode === 'fixed_amount')
+    .reduce((s, c) => s + Math.max(0, c.effectiveAmount - c.paidOrReceived), 0);
+  const pendingReviewCount = state.preSealContracts.filter(c => c.status !== 'approved_pre_seal').length;
+
+  document.getElementById('nav-review-count').textContent = state.preSealContracts.length;
+  document.getElementById('nav-pay-count').textContent = state.paymentApplications.filter(p => p.status === 'pending').length;
+  document.getElementById('stat-tamper').textContent = state.stats.tamperBlocked;
+  document.getElementById('stat-pay-block').textContent = state.stats.payAlertBlocked;
+
+  document.getElementById('dashboard-kpis').innerHTML = `
+    <div class="card kpi-card">
+      <div class="kpi-label"><span>履约中合同生效总额</span><span class="badge badge-indigo">${contracts.length} 份</span></div>
+      <div class="kpi-val num">${fmtMoney(totalEff)}</div>
+      <div class="kpi-sub">含已归档补充协议调整金额（不含框架无上限协议）</div>
+    </div>
+    <div class="card kpi-card">
+      <div class="kpi-label"><span>采购合同应付余额</span><span class="badge badge-rose">支出防线</span></div>
+      <div class="kpi-val num" style="color:var(--rose);">${fmtMoney(payableRem)}</div>
+      <div class="kpi-sub">含在途付款申请：${fmtMoney(state.paymentApplications.filter(p=>p.status==='pending').reduce((s,p)=>s+p.amount,0))}</div>
+    </div>
+    <div class="card kpi-card">
+      <div class="kpi-label"><span>销售合同应收余额</span><span class="badge badge-emerald">回款追踪</span></div>
+      <div class="kpi-val num" style="color:var(--emerald);">${fmtMoney(receivableRem)}</div>
+      <div class="kpi-sub">已累计收款：${fmtMoney(contracts.filter(c=>c.direction==='receivable').reduce((s,c)=>s+c.paidOrReceived,0))}</div>
+    </div>
+    <div class="card kpi-card">
+      <div class="kpi-label"><span>待处理盖章前审批</span><span class="badge badge-amber">审批队列</span></div>
+      <div class="kpi-val num">${pendingReviewCount} <span style="font-size:14px;font-weight:500;">份</span></div>
+      <div class="kpi-sub">已通过待盖章：${state.preSealContracts.filter(c=>c.status==='approved_pre_seal').length} 份</div>
+    </div>
+  `;
+
+  document.getElementById('dashboard-todos').innerHTML = state.preSealContracts.map(c => {
+    const badge = c.status === 'approved_pre_seal'
+      ? '<span class="badge badge-emerald">已通过 · 待盖章</span>'
+      : c.status === 'pending_revision'
+        ? '<span class="badge badge-amber">待上传修订版</span>'
+        : '<span class="badge badge-indigo">审阅待处置</span>';
+    return `
+      <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid #f1f5f9;">
+        <div>
+          <div style="font-weight:600;">${c.title}</div>
+          <div style="font-size:12px;color:var(--text-muted);">${c.counterparty} · v${c.version}</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;">
+          ${badge}
+          <button class="btn btn-outline btn-sm" onclick="openReviewItem('${c.id}')">处理</button>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+// ==================== MODULE 1: PRE-SEAL REVIEW ====================
+function openReviewItem(id) {
+  state.activeReviewId = id;
+  switchView('review');
+}
+function simulateNewReviewUpload() {
+  const id = 'REV-00' + (state.preSealContracts.length + 1);
+  state.preSealContracts.unshift({
+    id,
+    title: '办公园区弱电智能化改造工程合同（新上传）',
+    ourEntity: '星辰科技有限公司',
+    counterparty: '中建智联科技有限公司',
+    direction: 'payable',
+    version: 1,
+    status: 'reviewing',
+    hasV2Diff: false,
+    clauses: [
+      { id: 'nc1', ref: '第二条 工程总价与付款', text: '工程总价暂定 ¥185,000 元，最终按实际结算但上浮不封顶。进场前支付 60% 预付款。' },
+      { id: 'nc2', ref: '第五条 竣工验收与质保', text: '未约定质保金留存比例，验收交付即视为全部结清。' }
+    ],
+    v2Clauses: [
+      { id: 'nc1', ref: '第二条 工程总价与付款', text: '工程含税总价包干 ¥185,000 元（含 9% 专票）。进场付 30%，竣工验收付 65%，留 5% 质保金。', diffHtml: '工程<span class="diff-add">含税总价包干</span> ¥185,000 元（含 9% 专票）。进场付 <span class="diff-del">60%</span><span class="diff-add">30%</span>，竣工验收付 65%，留 5% 质保金。' },
+      { id: 'nc2', ref: '第五条 竣工验收与质保', text: '留存合同总额 5% 作为质保金，质保期满 12 个月无故障无息支付。', diffHtml: '<span class="diff-del">未约定质保金留存比例</span><span class="diff-add">留存合同总额 5% 作为质保金，质保期满 12 个月无故障无息支付</span>。' }
+    ],
+    risks: [
+      { id: 'nr1', clauseId: 'nc1', source: '规则引擎', severity: 'high', ref: '第二条', excerpt: '上浮不封顶；进场前支付 60%', desc: '无总价封顶易失控，且预付 60% 远超公司 30% 红线。', suggestion: '改为固定总价包干并写明 9% 专票，预付款降至 30%。', action: 'pending', ignoreReason: '' },
+      { id: 'nr2', clauseId: 'nc2', source: 'LLM 审查', severity: 'medium', ref: '第五条', excerpt: '未约定质保金留存比例', desc: '工程类合同无质保金缺乏售后约束力。', suggestion: '补充留存 5%-10% 质保金，满 12 个月无质量问题后支付。', action: 'pending', ignoreReason: '' }
+    ]
+  });
+  state.activeReviewId = id;
+  renderAll();
+  showToast('✅ 已完成 Word 解析 + 规则引擎 & LLM 双轨风险审查');
+}
+
+function renderReview() {
+  const queueEl = document.getElementById('review-queue');
+  queueEl.innerHTML = state.preSealContracts.map(c => {
+    const tag = c.status === 'approved_pre_seal'
+      ? '<span class="badge badge-emerald">已通过待盖章</span>'
+      : c.status === 'pending_revision'
+        ? '<span class="badge badge-amber">待修改(已存快照)</span>'
+        : '<span class="badge badge-indigo">审阅中</span>';
+    return `
+      <div class="queue-item ${c.id === state.activeReviewId ? 'active' : ''}" onclick="state.activeReviewId='${c.id}';renderReview();">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+          <span style="font-size:11.5px;color:var(--text-muted);" class="num">${c.id} · v${c.version}</span>
+          ${tag}
+        </div>
+        <div style="font-weight:700;font-size:13.5px;margin-bottom:3px;">${c.title}</div>
+        <div style="font-size:12px;color:var(--text-muted);">${c.counterparty}</div>
+      </div>
+    `;
+  }).join('');
+
+  const cur = state.preSealContracts.find(c => c.id === state.activeReviewId) || state.preSealContracts[0];
+  const ws = document.getElementById('review-workspace');
+  if (!cur) return;
+
+  const hasModify = cur.risks.some(r => r.action === 'modify');
+  const hasPending = cur.risks.some(r => r.action === 'pending');
+  const canApprove = cur.status !== 'approved_pre_seal' && !hasModify && !hasPending;
+
+  const clausesToShow = cur.hasV2Diff && cur.v2Clauses ? cur.v2Clauses : cur.clauses;
+
+  ws.innerHTML = `
+    <div class="card-header" style="flex-wrap:wrap;">
+      <div>
+        <div class="card-title">${cur.title} <span class="badge badge-slate">版本 v${cur.version}</span></div>
+        <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">
+          我方主体：<b>${cur.ourEntity}</b>（${cur.direction === 'payable' ? '采购/付款方立场' : '销售/收款方立场'}） · 相对方：${cur.counterparty}
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button class="btn btn-outline btn-sm" onclick="showToast('📄 已导出带 Word 批注的审查意见稿：' + '${cur.title}' + '_审阅批注.docx')">📤 导出 Word 批注</button>
+        ${hasModify ? `<button class="btn btn-amber btn-sm" onclick="uploadRevisionV2('${cur.id}')">⬆️ 上传修订版 v${cur.version + 1} 并自动比对</button>` : ''}
+        ${cur.status === 'approved_pre_seal'
+          ? `<span class="badge badge-emerald" style="padding:6px 12px;font-size:12.5px;">✅ 已通过审批（已锁定待盖章终稿）</span>`
+          : `<button class="btn btn-emerald btn-sm" ${canApprove ? '' : 'disabled'} title="${canApprove ? '锁定当前文本为盖章前核准终稿' : '需先将全部风险标记为“已修改通过”或“忽略”'}" onclick="approvePreSeal('${cur.id}')">✅ 确认通过审批（待盖章）</button>`
+        }
+      </div>
+    </div>
+    <div class="card-body">
+      ${cur.status === 'pending_revision' ? `<div class="alert alert-amber">📌 <b>已锁定当前 v${cur.version} 文本快照：</b>你已标记风险项为「去修改」。请在 Word/WPS 修改完毕后点击右上角 <b>「上传修订版 v${cur.version + 1} 并自动比对」</b>，系统将自动对比前后差异并复核风险是否改到位。</div>` : ''}
+      ${cur.hasV2Diff ? `<div class="alert alert-emerald">✨ <b>v1 → v2 智能比对完成：</b>系统已自动高亮修订内容，并复核确认原标记修改的风险项均已落实。请确认剩余项后点击「确认通过审批」。</div>` : ''}
+
+      <div class="review-split">
+        <!-- Left: Contract Text -->
+        <div>
+          <div style="font-size:12.5px;font-weight:700;color:var(--text-secondary);margin-bottom:8px;">
+            ${cur.hasV2Diff ? '📄 合同修订比对视图（红删 / 绿增）' : '📄 合同原文提取视图（点击右侧风险可定位）'}
+          </div>
+          <div class="doc-paper" id="review-doc-paper">
+            ${clausesToShow.map(cl => {
+              const related = cur.risks.find(r => r.clauseId === cl.id);
+              let cls = '';
+              if (related) {
+                if (related.action === 'resolved') cls = 'hl-ok';
+                else if (related.severity === 'high' && related.action !== 'ignored') cls = 'hl-high';
+                else if (related.severity === 'medium' && related.action !== 'ignored') cls = 'hl-med';
+              }
+              return `<div class="clause-block ${cls}" id="clause-${cl.id}">
+                <div style="font-weight:700;margin-bottom:3px;">${cl.ref}</div>
+                <div>${cl.diffHtml ? cl.diffHtml : cl.text}</div>
+              </div>`;
+            }).join('')}
+          </div>
+        </div>
+
+        <!-- Right: Risk Suggestions -->
+        <div>
+          <div style="font-size:12.5px;font-weight:700;color:var(--text-secondary);margin-bottom:8px;">
+            ⚖️ AI 风险识别与修改建议（共 ${cur.risks.length} 条）
+          </div>
+          <div class="risk-list">
+            ${cur.risks.map(r => {
+              const sevBadge = r.severity === 'high' ? '<span class="badge badge-rose">高危</span>' : r.severity === 'medium' ? '<span class="badge badge-amber">中危</span>' : '<span class="badge badge-sky">低危</span>';
+              const actBadge = r.action === 'modify' ? '<span class="badge badge-amber">已标记：去修改</span>'
+                : r.action === 'ignored' ? '<span class="badge badge-slate">已忽略</span>'
+                : r.action === 'resolved' ? '<span class="badge badge-emerald">✅ v2 复核已解决</span>'
+                : '<span class="badge badge-indigo">待处置</span>';
+              return `
+                <div class="risk-card sev-${r.severity} ${r.action}" onclick="focusClause('${r.clauseId}')">
+                  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                    <div style="display:flex;gap:6px;align-items:center;">${sevBadge} <span class="badge badge-slate">${r.source}</span> <b>${r.ref}</b></div>
+                    ${actBadge}
+                  </div>
+                  <div style="font-size:12px;color:var(--text-muted);background:#f8fafc;padding:5px 8px;border-radius:5px;margin-bottom:6px;">原文：${r.excerpt}</div>
+                  <div style="font-size:13px;margin-bottom:6px;"><b>风险：</b>${r.desc}</div>
+                  <div style="font-size:12.5px;color:#1e3a8a;background:#eff6ff;padding:6px 8px;border-radius:5px;margin-bottom:8px;"><b>建议：</b>${r.suggestion}</div>
+                  ${r.action === 'ignored' && r.ignoreReason ? `<div style="font-size:12px;color:var(--text-muted);margin-bottom:6px;">忽略备注：${r.ignoreReason}</div>` : ''}
+                  ${cur.status !== 'approved_pre_seal' && r.action !== 'resolved' ? `
+                    <div style="display:flex;gap:8px;align-items:center;" onclick="event.stopPropagation()">
+                      <button class="btn ${r.action==='modify'?'btn-amber':'btn-outline'} btn-sm" onclick="setRiskAction('${cur.id}','${r.id}','modify')">✏️ 去修改（留存快照）</button>
+                      <button class="btn ${r.action==='ignored'?'btn-primary':'btn-outline'} btn-sm" onclick="setRiskAction('${cur.id}','${r.id}','ignored')">⏭️ 忽略此风险</button>
+                    </div>
+                  ` : ''}
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function focusClause(cid) {
+  document.querySelectorAll('.clause-block').forEach(el => el.classList.remove('focused'));
+  const target = document.getElementById('clause-' + cid);
+  if (target) { target.classList.add('focused'); target.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+}
+
+function setRiskAction(contractId, riskId, action) {
+  const c = state.preSealContracts.find(x => x.id === contractId);
+  const r = c.risks.find(x => x.id === riskId);
+  if (action === 'ignored') {
+    const reason = prompt('可选填写忽略风险的原因（如“老板已同意接受”），直接确定可留空：', r.ignoreReason || '经评估业务可接受');
+    if (reason === null) return;
+    r.ignoreReason = reason;
+  }
+  r.action = action;
+  if (c.risks.some(x => x.action === 'modify')) {
+    c.status = 'pending_revision';
+    showToast('📌 已保存当前版本 v' + c.version + ' 文本快照，等待线下修改后重传比对');
+  } else {
+    c.status = 'reviewing';
+  }
+  renderAll();
+}
+
+function uploadRevisionV2(contractId) {
+  const c = state.preSealContracts.find(x => x.id === contractId);
+  c.version += 1;
+  c.hasV2Diff = true;
+  c.status = 'reviewing';
+  c.risks.forEach(r => {
+    if (r.action === 'modify') r.action = 'resolved';
+  });
+  renderAll();
+  showToast('✅ 已上传 v' + c.version + '：自动完成版本比对，原标记修改项均已复核通过！');
+}
+
+function approvePreSeal(contractId) {
+  const c = state.preSealContracts.find(x => x.id === contractId);
+  c.status = 'approved_pre_seal';
+  renderAll();
+  showToast('🎉 《' + c.title + '》已通过审批并锁定为待盖章终稿！盖章后可在“合同归档”中自动匹配比对。');
+}
+
+// ==================== MODULE 2: ARCHIVE & SMART DIFF ====================
+function runArchiveScenario(type) {
+  const diffArea = document.getElementById('archive-diff-area');
+  const formArea = document.getElementById('archive-form-area');
+  diffArea.style.display = 'block';
+  formArea.style.display = 'none';
+
+  if (type === 'tamper') {
+    state.currentArchiveContext = {
+      type, hasPreSeal: true, diffOverride: false, diffOverrideReason: '',
+      preset: {
+        contractNo: 'HT-2026-089',
+        title: '星辰科技-云帆供应链二期采购合同',
+        ourEntity: '星辰科技有限公司',
+        category: 'main',
+        pricingMode: 'fixed_amount',
+        direction: 'payable',
+        isMultiparty: false,
+        partyB: '上海云帆供应链有限公司',
+        partyBBank: '6222 0210 0198 3321 889',
+        subject: '边缘计算盒子与传感器套件 150 套',
+        amount: 320000,
+        effDate: '2026-11-28',
+        expDate: '2027-11-27',
+        schedules: [
+          { name: '第1期 · 预付款', amount: 256000, dueDate: '2026-12-01', cond: '签约后3日内（被改动）' },
+          { name: '第2期 · 尾款', amount: 64000, dueDate: '2027-03-01', cond: '验收合格后' }
+        ]
+      }
+    };
+    diffArea.innerHTML = `
+      <div class="card" style="border-color:#fda4af;">
+        <div class="card-header" style="background:#fff1f2;">
+          <span class="card-title" style="color:var(--rose);">🚨 盖章件防篡改比对警告：发现 2 处实质性条款被修改！</span>
+          <span class="badge badge-indigo">已自动匹配盖章前终稿：REV-002 (相似度 96.4%)</span>
+        </div>
+        <div class="card-body">
+          <div style="display:flex;gap:12px;margin-bottom:14px;flex-wrap:wrap;">
+            <span class="badge badge-rose" style="padding:5px 10px;">🔴 实质性差异：2 处（高危）</span>
+            <span class="badge badge-amber" style="padding:5px 10px;">🟡 签署手写补填：2 处（正常核对）</span>
+            <span class="badge badge-slate" style="padding:5px 10px;cursor:pointer;" onclick="document.getElementById('ocr-noise-box').style.display=document.getElementById('ocr-noise-box').style.display==='none'?'block':'none'">⚪ 排版/OCR 噪点：14 处（已自动折叠 · 点击展开）</span>
+            <span class="badge badge-emerald" style="padding:5px 10px;">Stamp 签署页检测到红章 ✓</span>
+          </div>
+
+          <div style="display:flex;flex-direction:column;gap:10px;margin-bottom:14px;">
+            <div style="border:1px solid #fecdd3;border-left:4px solid var(--rose);border-radius:8px;padding:12px;background:#fff;">
+              <div style="font-weight:700;color:var(--rose);margin-bottom:4px;">🔴 差异 #1（第三条 · 付款比例与时点被大幅提前）</div>
+              <div style="font-size:13px;">盖章前核准稿：<span class="diff-del">签约后付 30%，验收合格后 30 日内付 60%，质保金 10%。</span></div>
+              <div style="font-size:13px;margin-top:4px;">盖章后扫描件：<span class="diff-add">签约后 3 日内支付 80% 货款，验收合格后支付剩余 20%。</span></div>
+            </div>
+            <div style="border:1px solid #fecdd3;border-left:4px solid var(--rose);border-radius:8px;padding:12px;background:#fff;">
+              <div style="font-weight:700;color:var(--rose);margin-bottom:4px;">🔴 差异 #2（第六条 · 乙方逾期交货违约金被删除）</div>
+              <div style="font-size:13px;">盖章前核准稿：<span class="diff-del">乙方逾期交货的，每逾期一日按合同总额万分之五支付违约金。</span></div>
+              <div style="font-size:13px;margin-top:4px;">盖章后扫描件：<span class="diff-add">因物流及供应链波动导致延迟交货的，免除乙方逾期违约责任。</span></div>
+            </div>
+            <div style="border:1px solid #fde68a;border-left:4px solid var(--amber);border-radius:8px;padding:10px 12px;background:#fffbeb;font-size:12.5px;">
+              <b>🟡 签署补填项（2处）：</b>合同编号空白处手写补填 <code>HT-2026-089</code>；签订日期补填 <code>2026年11月25日</code>。
+            </div>
+            <div id="ocr-noise-box" style="display:none;border:1px solid var(--border);border-radius:8px;padding:10px 12px;background:#f8fafc;font-size:12px;color:var(--text-muted);">
+              已自动过滤 14 处无实质影响差异：第 1-4 页页眉页脚“第X页 共4页”、全半角逗号差异 6 处、红章压字经去章还原后空格差异 4 处。
+            </div>
+          </div>
+
+          <div style="display:flex;justify-content:flex-end;gap:10px;">
+            <button class="btn btn-outline" onclick="cancelArchiveTamper()">🚫 撤销归档（退回业务核查）</button>
+            <button class="btn btn-rose" onclick="openOverrideModal()">⚠️ 忽略警告，填写原因并强制保存</button>
+          </div>
+        </div>
+      </div>
+    `;
+  } else if (type === 'clean') {
+    const approved = state.preSealContracts.find(c => c.status === 'approved_pre_seal') || state.preSealContracts[0];
+    state.currentArchiveContext = {
+      type, hasPreSeal: true, diffOverride: false, diffOverrideReason: '',
+      preset: {
+        contractNo: 'HT-2026-092',
+        title: approved.title,
+        ourEntity: approved.ourEntity,
+        category: 'main',
+        pricingMode: 'fixed_amount',
+        direction: approved.direction,
+        isMultiparty: false,
+        partyB: approved.counterparty,
+        partyBBank: '6214 8301 9920 1122',
+        subject: '华东二区高可用云服务器集群年度托管与运维',
+        amount: 240000,
+        effDate: '2026-12-01',
+        expDate: '2027-11-30',
+        schedules: [
+          { name: '第1期 · 预付款 (30%)', amount: 72000, dueDate: '2026-12-05', cond: '签约后5个工作日内' },
+          { name: '第2期 · 验收款 (60%)', amount: 144000, dueDate: '2027-01-15', cond: '上线验收合格并收专票' },
+          { name: '第3期 · 质保尾款 (10%)', amount: 24000, dueDate: '2027-11-30', cond: '满12个月无重大故障' }
+        ]
+      }
+    };
+    diffArea.innerHTML = `
+      <div class="alert alert-emerald" style="justify-content:space-between;align-items:center;">
+        <div>
+          <b>✅ 盖章件比对通过（无实质性篡改）：</b>已自动匹配盖章前终稿《${approved.title}》。仅检测到 2 处正常手写日期/编号补填，8 处排版 OCR 噪点已过滤，签署页公章完整。
+        </div>
+        <span class="badge badge-emerald">防篡改校验通过</span>
+      </div>
+    `;
+    renderArchiveExtractForm();
+  } else {
+    state.currentArchiveContext = {
+      type, hasPreSeal: false, diffOverride: false, diffOverrideReason: '',
+      preset: {
+        contractNo: 'HT-2026-095-SUP',
+        title: '华鼎制造 ERP 实施服务合同 · 补充协议（增购 BI 看板）',
+        ourEntity: '星辰数智软件有限公司',
+        category: 'supplement',
+        parentId: 'C-2026-002',
+        pricingMode: 'fixed_amount',
+        direction: 'receivable',
+        isMultiparty: false,
+        partyB: '苏州华鼎精密制造有限公司',
+        partyBBank: '',
+        subject: '增购经营驾驶舱 BI 报表模块 1 套',
+        amount: 50000,
+        effDate: '2026-11-28',
+        expDate: '2027-06-30',
+        schedules: [
+          { name: '补充协议一次性验收款', amount: 50000, dueDate: '2027-01-20', cond: 'BI 看板上线确认' }
+        ]
+      }
+    };
+    diffArea.innerHTML = `
+      <div class="alert alert-amber">
+        📂 <b>未检索到盖章前审批记录：</b>系统已放行并进入直接归档流程，将在合同台账自动标注 <b>「无前置审批直归档」</b> 标签。以下内容已由大模型自动抽取，请核对确认（注：此示例已自动识别为一份<b>补充协议</b>，可挂载到主合同自动调增总额）。
+      </div>
+    `;
+    renderArchiveExtractForm();
+  }
+}
+
+function cancelArchiveTamper() {
+  state.stats.tamperBlocked += 1;
+  document.getElementById('archive-diff-area').style.display = 'none';
+  document.getElementById('archive-form-area').style.display = 'none';
+  renderDashboard();
+  showToast('🛡️ 已撤销本次高危盖章件归档，并记录防篡改拦截次数 +1');
+}
+function openOverrideModal() {
+  document.getElementById('override-reason-input').value = '';
+  document.getElementById('override-modal').classList.add('open');
+}
+function closeOverrideModal() {
+  document.getElementById('override-modal').classList.remove('open');
+}
+function confirmForceSaveArchive() {
+  const reason = document.getElementById('override-reason-input').value.trim();
+  if (!reason) { alert('强制保存必须填写特批/核实原因，以便后续财务审计留痕！'); return; }
+  state.currentArchiveContext.diffOverride = true;
+  state.currentArchiveContext.diffOverrideReason = reason;
+  closeOverrideModal();
+  showToast('⚠️ 已记录强制保存原因，请核对 AI 抽取的关键要素后正式入账');
+  renderArchiveExtractForm();
+}
+
+function renderArchiveExtractForm() {
+  const ctx = state.currentArchiveContext;
+  const p = ctx.preset;
+  const formArea = document.getElementById('archive-form-area');
+  formArea.style.display = 'block';
+
+  const mainContractsOpts = state.archivedContracts.filter(c => c.category === 'main')
+    .map(c => `<option value="${c.id}" ${p.parentId === c.id ? 'selected' : ''}>${c.contractNo} · ${c.title}（当前生效额 ${fmtMoney(c.effectiveAmount)}）</option>`).join('');
+
+  formArea.innerHTML = `
+    <div class="card">
+      <div class="card-header">
+        <span class="card-title">Step 2 · AI 结构化要素抽取结果（请财务人员 10 秒核对后正式入账）</span>
+        <div style="display:flex;gap:6px;">
+          <span class="badge badge-indigo">LLM 已自动预填</span>
+          ${ctx.diffOverride ? '<span class="badge badge-rose">盖章差异强存</span>' : ''}
+          ${!ctx.hasPreSeal ? '<span class="badge badge-amber">无前置审批直归档</span>' : ''}
+        </div>
+      </div>
+      <div class="card-body">
+        <div class="form-grid-3" style="margin-bottom:14px;">
+          <div class="field">
+            <label>合同性质 *</label>
+            <select class="input" id="arc-category" onchange="document.getElementById('arc-parent-wrap').style.display=this.value==='supplement'?'flex':'none'">
+              <option value="main" ${p.category==='main'?'selected':''}>主合同（独立合同）</option>
+              <option value="supplement" ${p.category==='supplement'?'selected':''}>补充协议 / 变更单（调增减主合同总额）</option>
+            </select>
+          </div>
+          <div class="field" id="arc-parent-wrap" style="display:${p.category==='supplement'?'flex':'none'};">
+            <label>挂载主合同 *</label>
+            <select class="input" id="arc-parent-id">${mainContractsOpts}</select>
+          </div>
+          <div class="field">
+            <label>我方签约主体 *</label>
+            <select class="input" id="arc-our-entity">
+              ${state.ourEntities.map(e => `<option value="${e.name}" ${p.ourEntity===e.name?'selected':''}>${e.name}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field">
+            <label>合同编号</label>
+            <input class="input num" id="arc-no" value="${p.contractNo}" />
+          </div>
+          <div class="field" style="grid-column:span 2;">
+            <label>合同名称 *</label>
+            <input class="input" id="arc-title" value="${p.title}" />
+          </div>
+          <div class="field">
+            <label>收付方向 *</label>
+            <select class="input" id="arc-dir">
+              <option value="payable" ${p.direction==='payable'?'selected':''}>付款合同（支出 / 采购类）</option>
+              <option value="receivable" ${p.direction==='receivable'?'selected':''}>收款合同（收入 / 销售类）</option>
+              <option value="bilateral">双向合同</option>
+              <option value="non_financial">无金额协议（NDA / 战略合作）</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>是否多方合同</label>
+            <select class="input" id="arc-multi">
+              <option value="false" ${!p.isMultiparty?'selected':''}>两方合同（甲乙双方）</option>
+              <option value="true" ${p.isMultiparty?'selected':''}>多方合同（三方及以上，如含丙方/担保方）</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>计价模式 *</label>
+            <select class="input" id="arc-pricing">
+              <option value="fixed_amount" ${p.pricingMode==='fixed_amount'?'selected':''}>固定总额合同（启用超额校验）</option>
+              <option value="framework_open" ${p.pricingMode==='framework_open'?'selected':''}>框架 / 单价合同（无固定总额，不误报超额）</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>相对方企业全称 *</label>
+            <input class="input" id="arc-partyb" value="${p.partyB}" />
+          </div>
+          <div class="field">
+            <label>合同约定对方收款账号（付款防诈基准）</label>
+            <input class="input num" id="arc-bank" value="${p.partyBBank}" placeholder="收款合同可留空" />
+          </div>
+          <div class="field">
+            <label>${p.category==='supplement' ? '补充协议变更金额（元，正增负减）*' : '合同含税总金额（元）*'}</label>
+            <input type="number" class="input num" id="arc-amount" value="${p.amount}" />
+          </div>
+          <div class="field" style="grid-column:span 2;">
+            <label>合同标的物摘要 *</label>
+            <input class="input" id="arc-subject" value="${p.subject}" />
+          </div>
+          <div class="field">
+            <label>履约起止日期</label>
+            <div style="display:flex;gap:6px;">
+              <input type="date" class="input" id="arc-eff" value="${p.effDate}" />
+              <input type="date" class="input" id="arc-exp" value="${p.expDate}" />
+            </div>
+          </div>
+        </div>
+
+        <div style="font-weight:700;font-size:13px;margin:10px 0 8px;">📅 识别出的收付款时间节点明细表</div>
+        <table style="margin-bottom:16px;border:1px solid var(--border);">
+          <thead><tr><th>期次/节点名称</th><th>计划金额（元）</th><th>预计节点日期</th><th>触发条件</th></tr></thead>
+          <tbody>
+            ${p.schedules.map((s, idx) => `
+              <tr>
+                <td><input class="input" value="${s.name}" /></td>
+                <td><input type="number" class="input num" value="${s.amount}" /></td>
+                <td><input type="date" class="input" value="${s.dueDate}" /></td>
+                <td><input class="input" value="${s.cond}" /></td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+
+        <div style="display:flex;justify-content:flex-end;gap:10px;">
+          <button class="btn btn-outline" onclick="document.getElementById('archive-form-area').style.display='none'">取消</button>
+          <button class="btn btn-primary" onclick="commitArchivedContract()">✅ 确认无误，正式归档写入台账</button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function commitArchivedContract() {
+  const ctx = state.currentArchiveContext;
+  const cat = document.getElementById('arc-category').value;
+  const amt = Number(document.getElementById('arc-amount').value || 0);
+
+  if (cat === 'supplement') {
+    const parentId = document.getElementById('arc-parent-id').value;
+    const master = state.archivedContracts.find(c => c.id === parentId);
+    if (master) {
+      master.effectiveAmount += amt;
+      master.hasSupplement = true;
+      showToast(`✅ 补充协议已归档挂载！主合同《${master.title}》生效总额已自动更新为 ${fmtMoney(master.effectiveAmount)}`);
+    }
+  } else {
+    const newId = 'C-2026-00' + (state.archivedContracts.length + 1);
+    const partyB = document.getElementById('arc-partyb').value;
+    const bank = document.getElementById('arc-bank').value;
+    state.archivedContracts.unshift({
+      id: newId,
+      contractNo: document.getElementById('arc-no').value,
+      title: document.getElementById('arc-title').value,
+      ourEntity: document.getElementById('arc-our-entity').value,
+      category: 'main',
+      parentId: null,
+      direction: document.getElementById('arc-dir').value,
+      isMultiparty: document.getElementById('arc-multi').value === 'true',
+      pricingMode: document.getElementById('arc-pricing').value,
+      parties: [
+        { role: '我方主体', name: document.getElementById('arc-our-entity').value, bank: '' },
+        { role: '相对方', name: partyB, bank }
+      ],
+      subject: document.getElementById('arc-subject').value,
+      originalAmount: amt,
+      effectiveAmount: amt,
+      paidOrReceived: 0,
+      effectiveDate: document.getElementById('arc-eff').value,
+      expiryDate: document.getElementById('arc-exp').value,
+      hasPreSeal: ctx.hasPreSeal,
+      diffOverride: ctx.diffOverride,
+      diffOverrideReason: ctx.diffOverrideReason,
+      schedules: ctx.preset.schedules.map((s, i) => ({ id: newId + '-S' + i, name: s.name, amount: s.amount, dueDate: s.dueDate, paid: 0 }))
+    });
+    showToast('✅ 合同已正式归档并写入合同台账与客商台账！');
+  }
+  document.getElementById('archive-diff-area').style.display = 'none';
+  document.getElementById('archive-form-area').style.display = 'none';
+  renderAll();
+}
+
+// ==================== MODULE 3: FINANCE (PAYMENT GUARD & RECEIPT) ====================
+function switchFinanceTab(tab, btn) {
+  btn.parentElement.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  document.getElementById('finance-tab-payment').style.display = tab === 'payment' ? 'block' : 'none';
+  document.getElementById('finance-tab-receipt').style.display = tab === 'receipt' ? 'block' : 'none';
+}
+
+function renderFinanceSelectors() {
+  const payContracts = state.archivedContracts.filter(c => c.direction === 'payable');
+  const paySel = document.getElementById('pay-contract-id');
+  const prevVal = paySel.value;
+  paySel.innerHTML = payContracts.map(c =>
+    `<option value="${c.id}">${c.contractNo} · ${c.title}（${c.pricingMode==='framework_open'?'框架无总额':'总额 '+fmtMoney(c.effectiveAmount)}）</option>`
+  ).join('');
+  if (prevVal && payContracts.some(c => c.id === prevVal)) paySel.value = prevVal;
+
+  const recContracts = state.archivedContracts.filter(c => c.direction === 'receivable');
+  document.getElementById('rec-contract-id').innerHTML = recContracts.map(c =>
+    `<option value="${c.id}">${c.contractNo} · ${c.title}（应收余 ${fmtMoney(Math.max(0, c.effectiveAmount - c.paidOrReceived))}）</option>`
+  ).join('');
+
+  updateScheduleOptions();
+  renderPaymentAndReceiptTables();
+}
+
+function updateScheduleOptions() {
+  const cid = document.getElementById('pay-contract-id').value;
+  const c = state.archivedContracts.find(x => x.id === cid);
+  const sSel = document.getElementById('pay-schedule-id');
+  if (!c || !c.schedules || c.schedules.length === 0) {
+    sSel.innerHTML = '<option value="">无预设付款节点（框架/按次付款）</option>';
+  } else {
+    sSel.innerHTML = '<option value="">不指定具体节点</option>' + c.schedules.map(s =>
+      `<option value="${s.id}">${s.name}（计划 ${fmtMoney(s.amount)} / 已付 ${fmtMoney(s.paid)}）</option>`
+    ).join('');
+  }
+}
+
+function simulatePaymentScan(mode) {
+  const c = state.archivedContracts.find(x => x.id === 'C-2026-001') || state.archivedContracts.find(x => x.direction === 'payable');
+  document.getElementById('pay-contract-id').value = c.id;
+  updateScheduleOptions();
+  const vendor = c.parties.find(p => p.bank) || c.parties[1];
+
+  if (mode === 'normal') {
+    document.getElementById('pay-schedule-id').value = c.schedules[1]?.id || '';
+    document.getElementById('pay-amount').value = 30000;
+    document.getElementById('pay-payee').value = vendor.name;
+    document.getElementById('pay-bank').value = vendor.bank;
+    showToast('📄 OCR 识别付款申请单完成：已自动匹配合同与节点');
+  } else {
+    document.getElementById('pay-schedule-id').value = c.schedules[1]?.id || '';
+    document.getElementById('pay-amount').value = 150000; // 90k paid + 150k pending + 150k = 390k > 300k! + duplicate 150k!
+    document.getElementById('pay-payee').value = vendor.name;
+    document.getElementById('pay-bank').value = '6228 4800 9981 0045 777'; // tampered bank!
+    showToast('🚨 OCR 识别完成：实时风控防线发现多项严重异常！');
+  }
+  recalcPaymentGuard();
+}
+
+let lastGuardAlerts = [];
+function recalcPaymentGuard() {
+  const cid = document.getElementById('pay-contract-id').value;
+  const c = state.archivedContracts.find(x => x.id === cid);
+  if (!c) return;
+  const amt = Number(document.getElementById('pay-amount').value || 0);
+  const payee = document.getElementById('pay-payee').value.trim();
+  const bank = document.getElementById('pay-bank').value.trim();
+  const sid = document.getElementById('pay-schedule-id').value;
+
+  const paid = c.paidOrReceived;
+  const inflight = state.paymentApplications.filter(p => p.contractId === c.id && p.status === 'pending').reduce((s, p) => s + p.amount, 0);
+  const projected = paid + inflight + amt;
+
+  const alerts = [];
+  // 1. Over total contract limit
+  if (c.pricingMode === 'fixed_amount' && amt > 0 && projected > c.effectiveAmount) {
+    alerts.push({ level: 'rose', title: '🔴 超合同生效总额预警', desc: `历史已付 ${fmtMoney(paid)} + 在途待打款 ${fmtMoney(inflight)} + 本次 ${fmtMoney(amt)} = ${fmtMoney(projected)}，超出合同生效总额 ${fmtMoney(c.effectiveAmount)} 计 <b>${fmtMoney(projected - c.effectiveAmount)}</b>！` });
+  }
+  // 2. Over milestone
+  const sch = c.schedules.find(s => s.id === sid);
+  if (sch && amt > (sch.amount - sch.paid)) {
+    alerts.push({ level: 'amber', title: '🟡 超对应付款节点余额', desc: `节点「${sch.name}」剩余应付 ${fmtMoney(sch.amount - sch.paid)}，本次申请 ${fmtMoney(amt)}。` });
+  }
+  // 3. Bank / Payee mismatch
+  const vendor = c.parties.find(p => p.bank) || c.parties[1];
+  if (payee && vendor && payee !== vendor.name) {
+    alerts.push({ level: 'rose', title: '🔴 收款单位名称与归档合同不符', desc: `单据识别为「${payee}」，归档合同约定为「${vendor.name}」。` });
+  }
+  if (bank && vendor && vendor.bank && bank.replace(/\s+/g,'') !== vendor.bank.replace(/\s+/g,'')) {
+    alerts.push({ level: 'rose', title: '🔴 收款银行账号篡改/防诈预警', desc: `单据账号 <code>${bank}</code> 与归档合同约定账号 <code>${vendor.bank}</code> 不一致，请务必电话二次核实！` });
+  }
+  // 4. Duplicate payment in 7 days
+  const dup = state.paymentApplications.find(p => p.contractId === c.id && p.amount === amt && amt > 0 && p.status !== 'rejected');
+  if (dup) {
+    alerts.push({ level: 'amber', title: '🟡 7天内疑似重复付款申请', desc: `检测到单号 <b>${dup.id}</b>（${dup.date}）已提交同合同、同金额（${fmtMoney(amt)}）的申请。` });
+  }
+
+  lastGuardAlerts = alerts;
+  const badge = document.getElementById('guard-summary-badge');
+  const panel = document.getElementById('payment-guard-panel');
+
+  if (amt <= 0) {
+    badge.className = 'badge badge-slate'; badge.textContent = '待输入金额';
+    return;
+  }
+
+  const pct = c.pricingMode === 'fixed_amount' && c.effectiveAmount > 0 ? Math.min(100, Math.round((projected / c.effectiveAmount) * 100)) : 0;
+  const hasHigh = alerts.some(a => a.level === 'rose');
+  badge.className = alerts.length === 0 ? 'badge badge-emerald' : hasHigh ? 'badge badge-rose' : 'badge badge-amber';
+  badge.textContent = alerts.length === 0 ? '四重防线全通过' : `触发 ${alerts.length} 项风控预警`;
+
+  panel.innerHTML = `
+    <div style="background:#f8fafc;border:1px solid var(--border);border-radius:8px;padding:12px;margin-bottom:12px;">
+      <div style="display:flex;justify-content:space-between;font-size:12.5px;margin-bottom:6px;">
+        <span>合同累计口径（已实付 + 在途 + 本次）</span>
+        <b class="num">${fmtMoney(projected)} / ${c.pricingMode === 'framework_open' ? '框架无固定上限' : fmtMoney(c.effectiveAmount)}</b>
+      </div>
+      ${c.pricingMode === 'fixed_amount' ? `
+        <div class="prog-track" style="width:100%;height:10px;margin:0;">
+          <div class="prog-fill ${projected > c.effectiveAmount ? 'danger' : pct > 85 ? 'warn' : ''}" style="width:${pct}%;"></div>
+        </div>
+      ` : '<div style="font-size:12px;color:var(--sky);">ℹ️ 当前为框架/单价合同，仅做累计统计与账号/重复校验，不误报总额超额。</div>'}
+      <div style="display:flex;gap:14px;font-size:12px;color:var(--text-muted);margin-top:6px;">
+        <span>已实付：${fmtMoney(paid)}</span>
+        <span>在途待打款：${fmtMoney(inflight)}</span>
+        <span>本次申请：${fmtMoney(amt)}</span>
+      </div>
+    </div>
+
+    ${alerts.length === 0
+      ? `<div class="alert alert-emerald">✅ <b>四重防线校验全部通过：</b>未超合同总额、未超节点金额、收款户名与银行账号与归档合同完全一致、无近期重复申请。</div>`
+      : alerts.map(a => `<div class="alert alert-${a.level}"><div><b>${a.title}</b><div style="margin-top:2px;">${a.desc}</div></div></div>`).join('')
+    }
+
+    ${alerts.length > 0 ? `
+      <div class="field" style="margin-bottom:12px;">
+        <label style="color:var(--rose);">柔性拦截：如需特批放行，必须填写特批原因（永久留痕）*</label>
+        <input class="input" id="pay-override-reason" placeholder="如：已电话确认供应商变更基本户，并经老板签字特批..." />
+      </div>
+    ` : ''}
+
+    <div style="display:flex;justify-content:flex-end;gap:8px;">
+      ${alerts.length > 0 ? `<button class="btn btn-outline" onclick="rejectPaymentDraft()">🚫 拦截退回申请</button>` : ''}
+      <button class="btn ${alerts.length > 0 ? 'btn-rose' : 'btn-emerald'}" onclick="submitPaymentApplication()">
+        ${alerts.length > 0 ? '⚠️ 填因特批并保存申请' : '✅ 通过校验，登记待打款申请'}
+      </button>
+    </div>
+  `;
+}
+
+function rejectPaymentDraft() {
+  state.stats.payAlertBlocked += 1;
+  document.getElementById('pay-amount').value = '';
+  document.getElementById('payment-guard-panel').innerHTML = '<div class="alert alert-indigo">🛡️ 已拦截退回该高风险付款申请，并计入本月风控战绩。</div>';
+  renderDashboard();
+  showToast('🛡️ 已拦截退回异常付款申请');
+}
+
+function submitPaymentApplication() {
+  const cid = document.getElementById('pay-contract-id').value;
+  const c = state.archivedContracts.find(x => x.id === cid);
+  const amt = Number(document.getElementById('pay-amount').value || 0);
+  if (!c || amt <= 0) return;
+
+  let overrideReason = '';
+  if (lastGuardAlerts.length > 0) {
+    overrideReason = (document.getElementById('pay-override-reason')?.value || '').trim();
+    if (!overrideReason) { alert('触发风控预警时，必须填写特批放行理由才能保存！'); return; }
+  }
+
+  state.paymentApplications.unshift({
+    id: 'PAY-20261128-0' + (state.paymentApplications.length + 1),
+    contractId: c.id,
+    contractTitle: c.title,
+    payee: document.getElementById('pay-payee').value || c.parties[1].name,
+    bank: document.getElementById('pay-bank').value,
+    amount: amt,
+    date: document.getElementById('pay-date').value,
+    status: 'pending',
+    hasAlert: lastGuardAlerts.length > 0,
+    alerts: lastGuardAlerts.map(a => a.title),
+    overrideReason
+  });
+  document.getElementById('pay-amount').value = '';
+  renderAll();
+  showToast(lastGuardAlerts.length > 0 ? '⚠️ 已按特批理由留痕保存付款申请（标记异常放行）' : '✅ 付款申请已通过防线校验并进入待打款列表');
+}
+
+function markPaymentPaid(payId) {
+  const p = state.paymentApplications.find(x => x.id === payId);
+  if (!p || p.status === 'paid') return;
+  p.status = 'paid';
+  const c = state.archivedContracts.find(x => x.id === p.contractId);
+  if (c) c.paidOrReceived += p.amount;
+  renderAll();
+  showToast('💸 已标记为实际打款，合同台账与供应商台账已实时回写！');
+}
+
+function submitReceipt() {
+  const cid = document.getElementById('rec-contract-id').value;
+  const amt = Number(document.getElementById('rec-amount').value || 0);
+  const c = state.archivedContracts.find(x => x.id === cid);
+  if (!c || amt <= 0) return;
+  c.paidOrReceived += amt;
+  state.receipts.unshift({
+    id: 'REC-00' + (state.receipts.length + 1),
+    contractId: c.id,
+    contractTitle: c.title,
+    customer: c.parties.find(p => !p.role.includes('我方'))?.name || '',
+    amount: amt,
+    date: document.getElementById('rec-date').value,
+    note: document.getElementById('rec-note').value
+  });
+  renderAll();
+  showToast('💰 收款登记成功，客户台账应收余额已自动核减！');
+}
+
+function renderPaymentAndReceiptTables() {
+  document.getElementById('payment-list-tbody').innerHTML = state.paymentApplications.map(p => `
+    <tr>
+      <td class="num"><b>${p.id}</b><div style="font-size:11.5px;color:var(--text-muted);">${p.date}</div></td>
+      <td>${p.contractTitle}</td>
+      <td>${p.payee}<div style="font-size:11px;color:var(--text-muted);" class="num">${p.bank}</div></td>
+      <td class="num" style="font-weight:700;">${fmtMoney(p.amount)}</td>
+      <td>${p.hasAlert ? `<span class="badge badge-rose" title="${p.overrideReason}">⚠️ 特批放行</span><div style="font-size:11px;color:var(--rose);">${p.overrideReason}</div>` : '<span class="badge badge-emerald">校验正常</span>'}</td>
+      <td>${p.status === 'paid' ? '<span class="badge badge-emerald">已实付</span>' : '<span class="badge badge-amber">待打款(在途)</span>'}</td>
+      <td>${p.status === 'pending' ? `<button class="btn btn-primary btn-sm" onclick="markPaymentPaid('${p.id}')">确认已打款</button>` : '<span style="color:var(--text-muted);font-size:12px;">已核销</span>'}</td>
+    </tr>
+  `).join('');
+
+  document.getElementById('receipt-list-tbody').innerHTML = state.receipts.map(r => `
+    <tr>
+      <td class="num">${r.date}</td>
+      <td><b>${r.contractTitle}</b><div style="font-size:11.5px;color:var(--text-muted);">${r.customer}</div></td>
+      <td class="num" style="color:var(--emerald);font-weight:700;">+${fmtMoney(r.amount)}</td>
+      <td style="font-size:12px;color:var(--text-secondary);">${r.note}</td>
+    </tr>
+  `).join('');
+}
+
+// ==================== MODULE 4: REPORTS & LEDGERS ====================
+function switchReportTab(tab, btn) {
+  state.activeReportTab = tab;
+  btn.parentElement.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  renderReports();
+}
+
+function renderReports() {
+  const kw = (document.getElementById('report-search').value || '').trim().toLowerCase();
+  const dir = document.getElementById('report-dir-filter').value;
+  const container = document.getElementById('report-table-container');
+  const contracts = getFilteredArchived().filter(c => {
+    const okDir = dir === 'ALL' || c.direction === dir;
+    const text = (c.contractNo + c.title + c.subject + c.parties.map(p=>p.name).join(' ')).toLowerCase();
+    return okDir && (!kw || text.includes(kw));
+  });
+
+  if (state.activeReportTab === 'contracts') {
+    container.innerHTML = `
+      <table>
+        <thead>
+          <tr>
+            <th>合同编号 / 名称</th><th>我方主体</th><th>方向 / 类型</th><th>相对方</th>
+            <th>生效总额</th><th>已付 / 已收</th><th>未结余额 & 进度</th><th>合规留痕</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${contracts.map(c => {
+            const other = c.parties.filter(p => !p.role.includes('我方')).map(p => p.name).join('、');
+            const isFw = c.pricingMode === 'framework_open';
+            const rem = isFw ? null : Math.max(0, c.effectiveAmount - c.paidOrReceived);
+            const pct = isFw || c.effectiveAmount <= 0 ? 0 : Math.min(100, Math.round((c.paidOrReceived / c.effectiveAmount) * 100));
+            return `
+              <tr>
+                <td>
+                  <b>${c.title}</b>
+                  <div style="font-size:11.5px;color:var(--text-muted);" class="num">${c.contractNo} · ${c.effectiveDate} ~ ${c.expiryDate}</div>
+                </td>
+                <td style="font-size:12.5px;">${c.ourEntity}</td>
+                <td>
+                  ${c.direction==='payable' ? '<span class="badge badge-rose">付款</span>' : '<span class="badge badge-emerald">收款</span>'}
+                  ${c.isMultiparty ? '<span class="badge badge-indigo">多方</span>' : ''}
+                  ${isFw ? '<span class="badge badge-sky">框架</span>' : ''}
+                  ${c.hasSupplement ? '<span class="badge badge-amber">含补充协议</span>' : ''}
+                </td>
+                <td style="max-width:170px;">${other}</td>
+                <td class="num" style="font-weight:700;">${isFw ? '无固定总额' : fmtMoney(c.effectiveAmount)}</td>
+                <td class="num">${fmtMoney(c.paidOrReceived)}</td>
+                <td>
+                  ${isFw ? '<span style="color:var(--text-muted);font-size:12px;">按次统计</span>' : `
+                    <div class="num" style="font-weight:600;">${fmtMoney(rem)}</div>
+                    <div><span class="prog-track"><span class="prog-fill ${pct>=100?'done':''}" style="width:${pct}%;"></span></span><span class="num" style="font-size:11.5px;">${pct}%</span></div>
+                  `}
+                </td>
+                <td>
+                  ${c.diffOverride ? `<span class="badge badge-rose" title="${c.diffOverrideReason}">盖章差异强存</span>` : c.hasPreSeal ? '<span class="badge badge-emerald">审批闭环完整</span>' : '<span class="badge badge-slate">无前置直归档</span>'}
+                </td>
+              </tr>
+            `;
+          }).join('')}
+        </tbody>
+      </table>
+    `;
+  } else if (state.activeReportTab === 'payments') {
+    const rows = [
+      ...state.paymentApplications.map(p => ({ type: '付款', id: p.id, date: p.date, contract: p.contractTitle, party: p.payee, amount: -p.amount, status: p.status==='paid'?'已实付':'待打款', tag: p.hasAlert ? '⚠️ 特批放行' : '正常' })),
+      ...state.receipts.map(r => ({ type: '收款', id: r.id, date: r.date, contract: r.contractTitle, party: r.customer, amount: r.amount, status: '已到账', tag: '正常' }))
+    ].filter(r => !kw || (r.contract + r.party + r.id).toLowerCase().includes(kw));
+
+    container.innerHTML = `
+      <table>
+        <thead><tr><th>类型</th><th>单据号 / 日期</th><th>关联合同</th><th>往来客商</th><th>金额</th><th>执行状态</th><th>风控标记</th></tr></thead>
+        <tbody>
+          ${rows.map(r => `
+            <tr>
+              <td><span class="badge ${r.type==='付款'?'badge-rose':'badge-emerald'}">${r.type}</span></td>
+              <td class="num"><b>${r.id}</b><div style="font-size:11.5px;color:var(--text-muted);">${r.date}</div></td>
+              <td>${r.contract}</td>
+              <td>${r.party}</td>
+              <td class="num" style="font-weight:700;color:${r.amount<0?'var(--rose)':'var(--emerald)'};">${r.amount<0?'-':'+'}${fmtMoney(Math.abs(r.amount))}</td>
+              <td>${r.status}</td>
+              <td>${r.tag}</td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    `;
+  } else {
+    // Counterparty aggregated view (supports dual customer+vendor!)
+    const map = {};
+    getFilteredArchived().forEach(c => {
+      c.parties.filter(p => !p.role.includes('我方')).forEach(p => {
+        if (!map[p.name]) map[p.name] = { name: p.name, roles: new Set(), count: 0, payTotal: 0, paid: 0, recTotal: 0, received: 0 };
+        const m = map[p.name];
+        m.count += 1;
+        if (c.direction === 'payable') { m.roles.add('供应商'); m.payTotal += c.effectiveAmount; m.paid += c.paidOrReceived; }
+        if (c.direction === 'receivable') { m.roles.add('客户'); m.recTotal += c.effectiveAmount; m.received += c.paidOrReceived; }
+      });
+    });
+    const list = Object.values(map).filter(m => !kw || m.name.toLowerCase().includes(kw));
+    container.innerHTML = `
+      <table>
+        <thead>
+          <tr><th>客商企业名称</th><th>身份标签</th><th>累计签约数</th><th>采购应付总额 / 已付 / 余额</th><th>销售应收总额 / 已收 / 余额</th></tr>
+        </thead>
+        <tbody>
+          ${list.map(m => {
+            const roles = Array.from(m.roles);
+            return `
+              <tr>
+                <td><b>${m.name}</b></td>
+                <td>${roles.map(r => `<span class="badge ${r==='客户'?'badge-emerald':'badge-amber'}" style="margin-right:4px;">${r}</span>`).join('')}</td>
+                <td class="num">${m.count} 份</td>
+                <td class="num">${m.payTotal > 0 || m.paid > 0 ? `${fmtMoney(m.payTotal)} / 已付 ${fmtMoney(m.paid)} / <b style="color:var(--rose);">余 ${fmtMoney(Math.max(0,m.payTotal-m.paid))}</b>` : '<span style="color:var(--text-muted);">—</span>'}</td>
+                <td class="num">${m.recTotal > 0 || m.received > 0 ? `${fmtMoney(m.recTotal)} / 已收 ${fmtMoney(m.received)} / <b style="color:var(--emerald);">余 ${fmtMoney(Math.max(0,m.recTotal-m.received))}</b>` : '<span style="color:var(--text-muted);">—</span>'}</td>
+              </tr>
+            `;
+          }).join('')}
+        </tbody>
+      </table>
+    `;
+  }
+}
+
+function exportCurrentLedgerCSV() {
+  const contracts = getFilteredArchived();
+  const header = ['合同编号','合同名称','我方主体','方向','相对方','生效总额','已付/已收','到期日'];
+  const rows = contracts.map(c => [
+    c.contractNo, c.title, c.ourEntity, c.direction==='payable'?'付款':'收款',
+    c.parties.filter(p=>!p.role.includes('我方')).map(p=>p.name).join('/'),
+    c.effectiveAmount, c.paidOrReceived, c.expiryDate
+  ]);
+  const csv = '\uFEFF' + [header, ...rows].map(r => r.map(x => `"${String(x).replace(/"/g,'""')}"`).join(',')).join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `合同台账导出_20261128.csv`;
+  a.click();
+  showToast('📥 已导出 Excel 可直接打开的台账文件：合同台账导出_20261128.csv');
+}
+
+// ==================== MODULE 5: SETTINGS ====================
+function switchSettingsTab(tab, btn) {
+  btn.parentElement.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  ['ai','entities','rules','ops'].forEach(t => {
+    document.getElementById('settings-tab-' + t).style.display = t === tab ? (t==='entities'?'block':'grid') : 'none';
+  });
+}
+function onLlmModeChange() {
+  const mode = document.getElementById('cfg-llm-mode').value;
+  if (mode === 'local') {
+    document.getElementById('cfg-llm-url').value = 'http://127.0.0.1:11434/v1';
+    document.getElementById('cfg-llm-model').value = 'qwen2.5:14b';
+    document.getElementById('cfg-llm-key').value = '';
+  } else {
+    document.getElementById('cfg-llm-url').value = 'https://api.deepseek.com/v1';
+    document.getElementById('cfg-llm-model').value = 'deepseek-chat';
+    document.getElementById('cfg-llm-key').value = 'sk-demo-xxxxxxxxxxxx';
+  }
+}
+function saveAiConfig() {
+  const mode = document.getElementById('cfg-llm-mode').value;
+  const model = document.getElementById('cfg-llm-model').value;
+  const ocr = document.getElementById('cfg-ocr-engine').value;
+  document.getElementById('topbar-model-label').textContent = `${model} (${mode==='local'?'本地':'API'}) · ${ocr}`;
+  document.getElementById('archive-ocr-badge').textContent = `当前 OCR：${ocr}`;
+  showToast(`✅ 模型配置已生效：${model} + ${ocr}`);
+}
+function testLlmConnection() {
+  const model = document.getElementById('cfg-llm-model').value;
+  showToast(`⚡ 连通性测试通过：${model} 响应耗时 420ms，JSON Schema 结构化输出正常！`);
+}
+
+function renderEntities() {
+  document.getElementById('entities-list-wrap').innerHTML = `
+    <table>
+      <thead><tr><th>公司全称</th><th>统一社会信用代码</th><th>默认主体</th><th>操作</th></tr></thead>
+      <tbody>
+        ${state.ourEntities.map(e => `
+          <tr>
+            <td><b>${e.name}</b></td>
+            <td class="num">${e.taxId}</td>
+            <td>${e.isDefault ? '<span class="badge badge-indigo">默认主体</span>' : `<button class="btn btn-outline btn-sm" onclick="setDefaultEntity(${e.id})">设为默认</button>`}</td>
+            <td>${e.isDefault ? '<span style="color:var(--text-muted);font-size:12px;">主公司不可删</span>' : `<button class="btn btn-ghost btn-sm" onclick="removeEntity(${e.id})">删除</button>`}</td>
+          </tr>
+        `).join('')}
+      </tbody>
+    </table>
+  `;
+}
+function addNewOurEntity() {
+  const name = prompt('请输入新增的我方关联公司/子公司全称：', '星辰智能装备有限公司');
+  if (!name) return;
+  state.ourEntities.push({ id: Date.now(), name: name.trim(), taxId: '91310000MA' + Math.floor(10000000 + Math.random()*89999999), isDefault: false });
+  refreshGlobalEntitySelect();
+  renderEntities();
+  showToast('✅ 已新增我方主体：' + name.trim());
+}
+function setDefaultEntity(id) {
+  state.ourEntities.forEach(e => e.isDefault = e.id === id);
+  renderEntities();
+  showToast('已更新默认我方签约主体');
+}
+function removeEntity(id) {
+  state.ourEntities = state.ourEntities.filter(e => e.id !== id);
+  refreshGlobalEntitySelect();
+  renderEntities();
+}
+function refreshGlobalEntitySelect() {
+  const sel = document.getElementById('global-entity-filter');
+  sel.innerHTML = `<option value="ALL">全部我方主体（${state.ourEntities.length}家）</option>` +
+    state.ourEntities.map(e => `<option value="${e.name}">${e.name}${e.isDefault?'（主）':''}</option>`).join('');
+}
+
+// ==================== INIT ====================
+function renderAll() {
+  renderDashboard();
+  renderReview();
+  renderFinanceSelectors();
+  renderReports();
+  renderEntities();
+}
+renderAll();
+</script>
+</body>
+</html>

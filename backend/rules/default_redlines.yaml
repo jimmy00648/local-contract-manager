@@ -1,0 +1,74 @@
+# 中国小微企业商事合同内置通用红线规则库（YAML 配置）
+# 规则引擎在调用 LLM 前确定性执行，毫秒级响应且零幻觉
+rules:
+  - code: R01
+    name: 金额大小写一致性校验
+    severity: high
+    enabled_by_default: true
+    type: deterministic_money_match
+    description: 提取合同中的阿拉伯数字金额与汉字大写金额，自动校验二者是否一致。
+    risk_desc: 合同中出现阿拉伯数字金额与汉字大写金额不一致，容易造成结算争议或法律效力风险。
+    suggestion: 核对并统一合同中所有大小写金额，建议注明“大小写不一致时以大写为准”并重新校对数字。
+
+  - code: R02
+    name: 财税与开票条款缺失检查
+    severity: high
+    enabled_by_default: true
+    type: regex_absence
+    must_match_any:
+      - 增值税
+      - 含税
+      - 不含税
+      - 专票
+      - 普票
+      - 发票
+    applies_to_directions:
+      - payable
+      - receivable
+    description: 检查合同是否明确约定金额含税/不含税、税率及发票类型。
+    risk_desc: 未明确约定合同金额是否含税、税率及开票类型，财务付款与抵扣极易产生税务纠纷。
+    suggestion: 明确写明“本合同总价为含税价，收款方应先行开具合法合规的 X% 增值税专用发票，付款方凭票结算”。
+
+  - code: R03
+    name: 隐性自动续约陷阱检查
+    severity: medium
+    enabled_by_default: true
+    type: regex_presence
+    trigger_patterns:
+      - 自动续期
+      - 自动续约
+      - 自动顺延
+      - 视为同意续签
+    description: 识别“到期前未提前通知即自动续约一年”类隐性绑定条款。
+    risk_desc: 合同包含自动续期/顺延条款，一旦经办人遗忘提前解约，公司将被迫继续承担费用。
+    suggestion: 修改为“本合同期满自动终止，如需续约须经双方另行协商并签署书面续约协议”。
+
+  - code: R04
+    name: 缺失争议管辖条款检查
+    severity: low
+    enabled_by_default: true
+    type: regex_absence
+    must_match_any:
+      - 人民法院
+      - 仲裁委员会
+      - 管辖
+    description: 检查合同是否约定争议解决方式与管辖法院/仲裁机构。
+    risk_desc: 未明确约定争议解决方式与管辖地，一旦发生纠纷可能面临异地应诉风险。
+    suggestion: 补充“因本合同引起的争议，双方协商不成的，提交我方所在地有管辖权的人民法院诉讼解决”。
+
+  - code: R05
+    name: 高额预付风险提示（采购方向）
+    severity: high
+    enabled_by_default: true
+    type: regex_presence
+    applies_to_directions:
+      - payable
+    trigger_patterns:
+      - 一次性支付100%
+      - 一次性支付全部
+      - 预付100%
+      - 预付款[为]?[5-9][0-9]%
+      - 预付[5-9][0-9]%
+    description: 采购付款合同时识别高比例预付或全额预付条款。
+    risk_desc: 采购合同存在高比例或全额预付风险，一旦对方履约延期或违约，我方资金追回困难。
+    suggestion: 建议调整为分期付款（如 30% 预付款 + 60% 验收合格后付款 + 10% 质保尾款）。

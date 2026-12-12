@@ -1,0 +1,51 @@
+Personal Non-Commercial Source-Available License
+个人非商用源码开放许可协议（严禁商用）
+========================================================================
+
+Copyright (c) 2026 The Authors of local-contract-manager (契盾 · 本地智能合同管理系统).
+All rights reserved.
+
+------------------------------------------------------------------------
+中文说明（摘要与正式条款具有同等效力）
+------------------------------------------------------------------------
+
+本软件及相关源代码、文档与设计稿（统称“本软件”）依据以下“仅限个人非商用”许可协议向公众开放源代码：
+
+1. 允许的使用范围（仅限个人非商业用途）
+   您获准在遵守本协议的前提下，免费下载、安装、运行、学习、研究及修改本软件的源代码，但**仅限于您本人的个人学习、学术研究或个人非营利性自用**。
+
+2. 严格禁止的商业用途（禁止商用）
+   未经著作权人书面授权，严禁将本软件（无论是否经过修改）用于任何直接或间接的商业用途，包括但不限于：
+   - 任何企业、公司、机构、工作室、个体工商户在生产办公、财务核算、合同审批或日常经营中使用本软件；
+   - 将本软件或其衍生作品进行出售、出租、分许可、打包售卖、嵌入商业软件/硬件产品中；
+   - 基于本软件对外提供 SaaS、托管、代部署收费服务、咨询实施交付或任何以营利为目的的服务；
+   - 去除或篡改本软件中的版权声明、署名信息及本许可协议。
+
+3. 衍生作品与再分发限制
+   若您在个人非商用范围内修改并分享本软件的源代码，必须完整保留原作者版权声明与本《LICENSE》文件，并继续沿用本“仅限个人非商用”限制，不得更改为允许商用的许可协议。
+
+4. 商业授权
+   如需企业内部部署使用或任何商业用途授权，请通过 GitHub 仓库 Issue 或作者公开联系方式获取书面商业授权。
+
+5. 免责声明
+   本软件按“现状”（AS IS）提供，不附带任何明示或暗示的担保（包括但不限于适销性、特定用途适用性及不侵权担保）。在任何情况下，作者或版权持有人均不对因使用或无法使用本软件（包括 AI 审查建议、OCR 识别差异、财务台账计算结果）所产生的任何直接、间接、附带或后果性损失承担责任。合同法律效力与财务打款决策请务必由具备资质的人员复核确认。
+
+------------------------------------------------------------------------
+English Terms (Binding License Text)
+------------------------------------------------------------------------
+
+1. Grant of License (Personal Non-Commercial Use Only)
+   Subject to the terms and conditions of this License, the Licensor hereby grants you a non-exclusive, non-transferable, revocable, royalty-free license to download, install, execute, inspect, study, and modify the Software SOLELY for your own personal, educational, or non-commercial individual use.
+
+2. Prohibition on Commercial Use
+   You may NOT use the Software, in whole or in part, modified or unmodified, for any Commercial Purpose without prior written permission from the Licensor. "Commercial Purpose" includes, without limitation:
+   (a) Any use by a business, corporation, organization, government entity, or commercial sole proprietorship in internal business operations, accounting, legal review, or production workflows;
+   (b) Selling, licensing, sublicensing, renting, leasing, or distributing the Software or any derivative work for a fee or other commercial advantage;
+   (c) Providing hosted services, SaaS, paid deployment, paid support, or consulting deliverables powered by the Software;
+   (d) Incorporating the Software into any commercial product or service.
+
+3. Attribution and Redistribution
+   Any non-commercial redistribution of the Software or derivative works must retain this LICENSE file and all original copyright notices intact and remain governed exclusively by this License.
+
+4. No Warranty & Limitation of Liability
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY ARISING FROM, OUT OF, OR IN CONNECTION WITH THE SOFTWARE OR THE USE OF AI-GENERATED OUTPUTS.
