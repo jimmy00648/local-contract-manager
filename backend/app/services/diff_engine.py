@@ -41,30 +41,304 @@ def text_jaccard_3gram(text1: str, text2: str) -> float:
     return len(s1 & s2) / union if union else 0.0
 
 
+_INLINE_TOKEN_PAT = re.compile(r"\d+(?:,\d{3})*(?:\.\d+)?|\s+|.", re.DOTALL)
+
+
 def build_inline_segments(old_text: str, new_text: str) -> list[dict[str, str]]:
-    """计算两段条款文本的精确字符级红删绿增分段。"""
-    sm = difflib.SequenceMatcher(None, old_text, new_text, autojunk=False)
+    """计算两段条款文本的精确红删绿增分段（保持完整数字不被拆断）。"""
+    old_toks = _INLINE_TOKEN_PAT.findall(old_text)
+    new_toks = _INLINE_TOKEN_PAT.findall(new_text)
+    sm = difflib.SequenceMatcher(None, old_toks, new_toks, autojunk=False)
     segments: list[dict[str, str]] = []
     for tag, i1, i2, j1, j2 in sm.get_opcodes():
         if tag == "equal":
             if i2 > i1:
-                segments.append({"op": "eq", "text": old_text[i1:i2]})
+                segments.append({"op": "eq", "text": "".join(old_toks[i1:i2])})
         elif tag == "delete":
             if i2 > i1:
-                segments.append({"op": "del", "text": old_text[i1:i2]})
+                segments.append({"op": "del", "text": "".join(old_toks[i1:i2])})
         elif tag == "insert":
             if j2 > j1:
-                segments.append({"op": "ins", "text": new_text[j1:j2]})
+                segments.append({"op": "ins", "text": "".join(new_toks[j1:j2])})
         elif tag == "replace":
             if i2 > i1:
-                segments.append({"op": "del", "text": old_text[i1:i2]})
+                segments.append({"op": "del", "text": "".join(old_toks[i1:i2])})
             if j2 > j1:
-                segments.append({"op": "ins", "text": new_text[j1:j2]})
+                segments.append({"op": "ins", "text": "".join(new_toks[j1:j2])})
     return segments
 
 
 _TABLE_DIVIDER_PAT = re.compile(r"^[\s|\-:：—–]+$")
 _LEADING_CN_NUM_PAT = re.compile(r"^(?:第[一二三四五六七八九十百零0-9]+[条章节款]|[一二三四五六七八九十]+、|\d{1,2}\.)\s*")
+_CELL_PUNCT_TRANS = str.maketrans("，。；：！？（）【】“”‘’", ",.;:!?()[]\"\"''")
+_PURE_SEQ_PAT = re.compile(r"^(?:第?\d{1,3}期?|\d{1,3}\.?|[一二三四五六七八九十]+)$")
+_NUMERIC_VALUE_PAT = re.compile(r"\d+(?:,\d{3})*(?:\.\d+)?|[壹贰叁肆伍陆柒捌玖拾佰仟万亿]{2,}")
+
+
+def _norm_cell_text(cell: str) -> str:
+    return re.sub(r"[\s，。；：！？（）【】“”‘’,.;:!?()\[\]\"'\-—–]", "", cell.translate(_CELL_PUNCT_TRANS)).lower()
+
+
+def _split_clause_table_parts(text: str) -> tuple[list[str], list[list[list[str]]]]:
+    """将单个条款拆分为非表格行列表和结构化表格块列表（每块为若干行，每行为单元格列表）。"""
+    non_table: list[str] = []
+    tables: list[list[list[str]]] = []
+    lines = text.split("\n")
+    i = 0
+    while i < len(lines):
+        if "|" not in lines[i]:
+            s = lines[i].strip()
+            if s:
+                non_table.append(s)
+            i += 1
+            continue
+
+        block: list[list[str]] = []
+        while i < len(lines) and "|" in lines[i]:
+            raw_line = lines[i].strip()
+            if raw_line and not _TABLE_DIVIDER_PAT.match(raw_line):
+                # 去掉首尾空竖线单元格（兼容 Markdown `| a | b |`）
+                raw_cells = raw_line.split("|")
+                if len(raw_cells) >= 2 and not raw_cells[0].strip():
+                    raw_cells = raw_cells[1:]
+                if raw_cells and not raw_cells[-1].strip():
+                    raw_cells = raw_cells[:-1]
+                cells = [re.sub(r"\s+", " ", c).strip() for c in raw_cells]
+                if any(cells):
+                    block.append(cells)
+            i += 1
+        if block:
+            tables.append(block)
+    return non_table, tables
+
+
+def _is_header_row(row: list[str]) -> bool:
+    if len(row) < 2:
+        return False
+    return all(c and not re.search(r"\d", c) for c in row)
+
+
+def _pick_row_key_col(rows: list[list[str]]) -> int:
+    """选择表格行的主键列：默认第 0 列；若第 0 列是纯序号且第 1 列为非纯数字名称，则选第 1 列。"""
+    if not rows:
+        return 0
+    if (
+        all(len(r) >= 2 for r in rows)
+        and all(_PURE_SEQ_PAT.match(r[0].strip()) for r in rows)
+        and any(r[1].strip() and not _PURE_SEQ_PAT.match(r[1].strip()) for r in rows)
+    ):
+        return 1
+    return 0
+
+
+def _format_table_row(row: list[str], headers: list[str]) -> str:
+    if headers and len(headers) == len(row):
+        return " | ".join(f"{h}：{v}" for h, v in zip(headers, row))
+    return " | ".join(row)
+
+
+def _diff_structured_table_clause(
+    old_clause: dict[str, str],
+    new_clause: dict[str, str],
+) -> list[dict[str, Any]]:
+    """
+    当新旧条款均包含结构化表格（含 `|`）时，按行键与列名逐项配对：
+    - 内容与对应关系完全一致 -> 返回 equal；
+    - 仅整行调序且每行字段/金额对应关系不变 -> 标记 table_diff_kind='row_reorder'（允许判为排版差异）；
+    - 行内金额/字段变更（含首款/尾款金额互换） -> 按行拆分输出逐条变更，禁止漏报；
+    - 表格结构不明或无法唯一配对 -> 标记 table_diff_kind='table_unclear' 交人工核对。
+    """
+    from collections import Counter
+
+    old_non_tbl, old_tables = _split_clause_table_parts(old_clause["text"])
+    new_non_tbl, new_tables = _split_clause_table_parts(new_clause["text"])
+    base_id = new_clause["clause_id"]
+    base_ref = new_clause["ref"]
+    diff_items: list[dict[str, Any]] = []
+
+    old_prose = "\n".join(old_non_tbl)
+    new_prose = "\n".join(new_non_tbl)
+    if _normalize_for_eq(old_prose) != _normalize_for_eq(new_prose):
+        diff_items.append(
+            {
+                "clause_id": f"{base_id}_text",
+                "ref": base_ref,
+                "status": "modified",
+                "old_text": old_prose,
+                "new_text": new_prose,
+                "segments": build_inline_segments(old_prose, new_prose),
+            }
+        )
+
+    if len(old_tables) != len(new_tables):
+        old_full = old_clause["text"]
+        new_full = new_clause["text"]
+        diff_items.append(
+            {
+                "clause_id": f"{base_id}_tbl",
+                "ref": f"{base_ref} · 表格结构",
+                "status": "modified",
+                "table_diff_kind": "table_unclear",
+                "old_text": old_full,
+                "new_text": new_full,
+                "segments": build_inline_segments(old_full, new_full),
+            }
+        )
+        return diff_items
+
+    sub_idx = 0
+    has_row_reorder_only = False
+    for t_idx, (old_tbl, new_tbl) in enumerate(zip(old_tables, new_tables), 1):
+        headers: list[str] = []
+        old_data = old_tbl
+        new_data = new_tbl
+        if (
+            len(old_tbl) >= 2
+            and len(new_tbl) >= 2
+            and _is_header_row(old_tbl[0])
+            and [ _norm_cell_text(c) for c in old_tbl[0] ] == [ _norm_cell_text(c) for c in new_tbl[0] ]
+        ):
+            headers = old_tbl[0]
+            old_data = old_tbl[1:]
+            new_data = new_tbl[1:]
+
+        old_norm_rows = [tuple(_norm_cell_text(c) for c in r) for r in old_data]
+        new_norm_rows = [tuple(_norm_cell_text(c) for c in r) for r in new_data]
+
+        if old_norm_rows == new_norm_rows:
+            continue
+
+        if Counter(old_norm_rows) == Counter(new_norm_rows):
+            has_row_reorder_only = True
+            sub_idx += 1
+            old_fmt = "\n".join(_format_table_row(r, headers) for r in old_data)
+            new_fmt = "\n".join(_format_table_row(r, headers) for r in new_data)
+            diff_items.append(
+                {
+                    "clause_id": f"{base_id}_r{sub_idx}",
+                    "ref": f"{base_ref} · 表格行序",
+                    "status": "modified",
+                    "table_diff_kind": "row_reorder",
+                    "old_text": old_fmt,
+                    "new_text": new_fmt,
+                    "segments": build_inline_segments(old_fmt, new_fmt),
+                }
+            )
+            continue
+
+        # 排除内容完全一致的未改动行
+        rem_old_indices: list[int] = []
+        new_pool: dict[tuple[str, ...], list[int]] = {}
+        for j, nr in enumerate(new_norm_rows):
+            new_pool.setdefault(nr, []).append(j)
+        matched_new: set[int] = set()
+        for i, orow in enumerate(old_norm_rows):
+            bucket = new_pool.get(orow)
+            if bucket:
+                matched_new.add(bucket.pop(0))
+            else:
+                rem_old_indices.append(i)
+        rem_new_indices = [j for j in range(len(new_data)) if j not in matched_new]
+
+        # 按行键（如“首款”“尾款”）唯一配对变更行
+        key_col = _pick_row_key_col([old_data[i] for i in rem_old_indices] + [new_data[j] for j in rem_new_indices])
+        old_by_key: dict[str, list[int]] = {}
+        for i in rem_old_indices:
+            k = _norm_cell_text(old_data[i][key_col]) if key_col < len(old_data[i]) else ""
+            old_by_key.setdefault(k, []).append(i)
+        new_by_key: dict[str, list[int]] = {}
+        for j in rem_new_indices:
+            k = _norm_cell_text(new_data[j][key_col]) if key_col < len(new_data[j]) else ""
+            new_by_key.setdefault(k, []).append(j)
+
+        paired_old: set[int] = set()
+        paired_new: set[int] = set()
+        for i in rem_old_indices:
+            k = _norm_cell_text(old_data[i][key_col]) if key_col < len(old_data[i]) else ""
+            if k and len(old_by_key.get(k, [])) == 1 and len(new_by_key.get(k, [])) == 1:
+                j = new_by_key[k][0]
+                paired_old.add(i)
+                paired_new.add(j)
+                sub_idx += 1
+                key_label = old_data[i][key_col]
+                old_row_str = _format_table_row(old_data[i], headers)
+                new_row_str = _format_table_row(new_data[j], headers)
+                kind = "table_cell_change" if len(old_data[i]) == len(new_data[j]) else "table_unclear"
+                diff_items.append(
+                    {
+                        "clause_id": f"{base_id}_r{sub_idx}",
+                        "ref": f"{base_ref} · {key_label}",
+                        "status": "modified",
+                        "table_diff_kind": kind,
+                        "old_text": old_row_str,
+                        "new_text": new_row_str,
+                        "segments": build_inline_segments(old_row_str, new_row_str),
+                    }
+                )
+
+        left_old = [i for i in rem_old_indices if i not in paired_old]
+        left_new = [j for j in rem_new_indices if j not in paired_new]
+
+        # 剩余无法唯一按键配对的行：若两边皆有残留行，视为表格结构不明交人工逐项核对
+        if left_old and left_new:
+            sub_idx += 1
+            old_left_str = "\n".join(_format_table_row(old_data[i], headers) for i in left_old)
+            new_left_str = "\n".join(_format_table_row(new_data[j], headers) for j in left_new)
+            diff_items.append(
+                {
+                    "clause_id": f"{base_id}_r{sub_idx}",
+                    "ref": f"{base_ref} · 表格行变更（待人工核对）",
+                    "status": "modified",
+                    "table_diff_kind": "table_unclear",
+                    "old_text": old_left_str,
+                    "new_text": new_left_str,
+                    "segments": build_inline_segments(old_left_str, new_left_str),
+                }
+            )
+        else:
+            for i in left_old:
+                sub_idx += 1
+                old_row_str = _format_table_row(old_data[i], headers)
+                label = old_data[i][key_col] if key_col < len(old_data[i]) and old_data[i][key_col] else f"表{t_idx}删行"
+                diff_items.append(
+                    {
+                        "clause_id": f"{base_id}_r{sub_idx}",
+                        "ref": f"{base_ref} · {label}",
+                        "status": "removed",
+                        "table_diff_kind": "table_row_removed",
+                        "old_text": old_row_str,
+                        "new_text": "",
+                        "segments": [{"op": "del", "text": old_row_str}],
+                    }
+                )
+            for j in left_new:
+                sub_idx += 1
+                new_row_str = _format_table_row(new_data[j], headers)
+                label = new_data[j][key_col] if key_col < len(new_data[j]) and new_data[j][key_col] else f"表{t_idx}增行"
+                diff_items.append(
+                    {
+                        "clause_id": f"{base_id}_r{sub_idx}",
+                        "ref": f"{base_ref} · {label}",
+                        "status": "added",
+                        "table_diff_kind": "table_row_added",
+                        "old_text": "",
+                        "new_text": new_row_str,
+                        "segments": [{"op": "ins", "text": new_row_str}],
+                    }
+                )
+
+    if not diff_items and not has_row_reorder_only:
+        return [
+            {
+                "clause_id": base_id,
+                "ref": base_ref,
+                "status": "equal",
+                "old_text": old_clause["text"],
+                "new_text": new_clause["text"],
+                "segments": [{"op": "eq", "text": new_clause["text"]}],
+            }
+        ]
+    return diff_items
 
 
 def _normalize_table_layout(text: str) -> str:
@@ -119,24 +393,84 @@ def _normalize_for_eq(text: str) -> str:
 
 def _is_table_reorder_only(old_raw: str, new_raw: str) -> bool:
     """
-    判断两个条款是否仅因表格按行读取（Word）vs 按列/块读取（扫描件 OCR）导致单元格顺序不同，
-    而所有文字与数字内容完全一致（零实质变化）。
+    仅用于“一方为结构化 Word 表格（含 `|`）、另一方为扁平 OCR 纯文本（不含 `|`）”的场景：
+    判断是否仅因垂直合并单元格按列折行导致单元格顺序不同，且绝无多行不同数字/金额互换的风险。
+    若双方均含 `|`，由 `_diff_structured_table_clause` 严格按行键与列名配对，禁止走扁平词袋比较。
     """
-    if "|" not in old_raw and "|" not in new_raw:
+    old_has_pipe = "|" in old_raw
+    new_has_pipe = "|" in new_raw
+    if old_has_pipe == new_has_pipe:
         return False
 
-    def _cell_tokens(t: str) -> list[str]:
-        norm_lines = _normalize_table_layout(t).split("\n")
+    table_raw = old_raw if old_has_pipe else new_raw
+    flat_raw = new_raw if old_has_pipe else old_raw
+
+    non_tbl_lines, tables = _split_clause_table_parts(table_raw)
+    if not tables:
+        return False
+
+    # 1. 扁平归一化后的 token 多重集必须完全一致
+    def _flat_tokens(t: str) -> list[str]:
         toks: list[str] = []
-        for ln in norm_lines:
-            c = re.sub(r"[\s|，。；：！？（）【】“”‘’,.;:!?()\[\]\"'\-—–]", "", ln)
+        for ln in _normalize_table_layout(t).split("\n"):
+            c = _norm_cell_text(ln)
             if c:
                 toks.append(c)
-        return sorted(toks)
+        return toks
 
-    t1 = _cell_tokens(old_raw)
-    t2 = _cell_tokens(new_raw)
-    return bool(t1) and t1 == t2
+    t_toks = _flat_tokens(table_raw)
+    f_toks = _flat_tokens(flat_raw)
+    if not t_toks or sorted(t_toks) != sorted(f_toks):
+        return False
+
+    # 2. 安全约束：若结构化表格中存在 >= 2 个互不相同的数值/金额组合行，
+    #    扁平 OCR 丢失了行列边界，无法证明没有发生跨行数值互换 -> 交人工核对，禁止静默判等！
+    for tbl in tables:
+        data_rows = tbl[1:] if (len(tbl) >= 2 and _is_header_row(tbl[0])) else tbl
+        numeric_row_sigs: set[tuple[str, ...]] = set()
+        for row in data_rows:
+            nums = tuple(_norm_cell_text(c) for c in row if _NUMERIC_VALUE_PAT.search(c))
+            if nums:
+                numeric_row_sigs.add(nums)
+        if len(numeric_row_sigs) >= 2:
+            return False
+
+    # 3. 验证表格每一列折叠后的文本在扁平 OCR 中均保持原始从上到下相对顺序（防倒序/乱序误判）
+    non_tbl_toks = [_norm_cell_text(ln) for ln in non_tbl_lines if _norm_cell_text(ln)]
+    col_sequences: list[list[str]] = [non_tbl_toks] if non_tbl_toks else []
+    for tbl in tables:
+        max_cols = max(len(r) for r in tbl)
+        for col_idx in range(max_cols):
+            seq: list[str] = []
+            prev_val: str | None = None
+            for row in tbl:
+                if col_idx >= len(row):
+                    continue
+                val = _norm_cell_text(row[col_idx])
+                if not val or val in {"-", "—", "–"}:
+                    continue
+                if prev_val is not None and val == prev_val:
+                    continue
+                prev_val = val
+                seq.append(val)
+            if seq:
+                col_sequences.append(seq)
+
+    used_positions: set[int] = set()
+    for seq in col_sequences:
+        cursor = 0
+        for tok in seq:
+            found_pos = None
+            for pos in range(cursor, len(f_toks)):
+                if pos not in used_positions and f_toks[pos] == tok:
+                    found_pos = pos
+                    break
+            if found_pos is None:
+                return False
+            used_positions.add(found_pos)
+            cursor = found_pos + 1
+
+    return len(used_positions) == len(f_toks)
 
 
 def compute_clause_diff(
@@ -198,10 +532,12 @@ def compute_clause_diff(
         else:
             used_old.add(matched_idx)
             oc = old_clauses[matched_idx]
-            oc_clean = _normalize_table_layout(oc["text"])
-            if _normalize_for_eq(oc["text"]) == _normalize_for_eq(nc["text"]) or _is_table_reorder_only(
+            if "|" in oc["text"] and "|" in nc["text"]:
+                items.extend(_diff_structured_table_clause(oc, nc))
+            elif _normalize_for_eq(oc["text"]) == _normalize_for_eq(nc["text"]) or _is_table_reorder_only(
                 oc["text"], nc["text"]
             ):
+                oc_clean = _normalize_table_layout(oc["text"])
                 items.append(
                     {
                         "clause_id": nc["clause_id"],
@@ -213,6 +549,7 @@ def compute_clause_diff(
                     }
                 )
             else:
+                oc_clean = _normalize_table_layout(oc["text"])
                 items.append(
                     {
                         "clause_id": nc["clause_id"],
@@ -246,6 +583,8 @@ def compute_clause_diff(
     new_full_norm = _normalize_for_eq(new_full_raw)
 
     for it in items:
+        if it.get("table_diff_kind"):
+            continue
         if it["status"] == "added":
             body = _LEADING_CN_NUM_PAT.sub("", it["new_text"]).strip()
             body_norm = _normalize_for_eq(body)
@@ -406,15 +745,23 @@ def recall_unapproved_pre_seal_candidates(
     )
 
 
-_SUBSTANTIVE_NUM_PAT = re.compile(r"\d+(?:,\d{3})*(?:\.\d+)?\s*(?:%|元|万元|日|天|月|年)|[壹贰叁肆伍陆柒捌玖拾佰仟万亿]{2,}")
+_SUBSTANTIVE_NUM_PAT = re.compile(
+    r"\d+(?:,\d{3})*(?:\.\d+)?\s*(?:%|元|万元|日|天|月|年)?|[壹贰叁肆伍陆柒捌玖拾佰仟万亿]{2,}"
+)
 _SUBSTANTIVE_KW_PAT = re.compile(
-    r"(违约|赔偿|免责|付款|收款|预付|尾款|质保|账号|开户行|税率|专票|普票|增值税|仲裁|法院|管辖|单价|总额|总价|解除|续约|续期)"
+    r"(违约|赔偿|免责|付款|收款|预付|首款|首付|尾款|定金|订金|质保|保证金|进度款|验收款|结算|金额|价格|费用|款项|账号|开户行|税率|专票|普票|增值税|仲裁|法院|管辖|单价|总额|总价|解除|续约|续期)"
 )
 _FILLIN_PAT = re.compile(r"(____+|合同编号|签订日期|签署日期|盖章|法定代表人|授权代表|经办人)")
 
 
 def _heuristic_classify_block(item: dict[str, Any]) -> tuple[str, str, str]:
     """离线或无 LLM 时的确定性三色分级兜底策略（宁严勿松）。"""
+    table_kind = item.get("table_diff_kind", "")
+    if table_kind == "row_reorder":
+        return "noise", f"{item['ref']} · 表格整行调序（排版差异）", "表格行顺序调整，各行字段与金额对应关系未发生变化。"
+    if table_kind == "table_unclear":
+        return "substantive", f"{item['ref']} · 表格结构变更（需人工核对）", "表格列数或行结构无法唯一配对，请人工逐项核对金额与对应关系！"
+
     old_t = item.get("old_text", "")
     new_t = item.get("new_text", "")
     changed_texts = [seg["text"] for seg in item.get("segments", []) if seg["op"] != "eq"]
@@ -430,7 +777,12 @@ def _heuristic_classify_block(item: dict[str, Any]) -> tuple[str, str, str]:
         return "noise", f"{item['ref']} · 排版/标点差异", "极细微标点或 OCR 排版抖动，无实质语义变更。"
 
     # 涉及数字、金额、比例、账号、违约/付款等关键词一律高危报警
-    if _SUBSTANTIVE_NUM_PAT.search(joined_changed) or _SUBSTANTIVE_KW_PAT.search(joined_changed) or _SUBSTANTIVE_KW_PAT.search(old_t + new_t):
+    if (
+        table_kind in ("table_cell_change", "table_row_added", "table_row_removed")
+        or _SUBSTANTIVE_NUM_PAT.search(joined_changed)
+        or _SUBSTANTIVE_KW_PAT.search(joined_changed)
+        or _SUBSTANTIVE_KW_PAT.search(old_t + new_t)
+    ):
         return "substantive", f"{item['ref']} · 关键商务/法律条款变更", "检测到涉及金额、付款条件、违约责任或核心义务的实质性改动，请务必核实！"
 
     # 较长文本变动默认按实质差异宁严勿松
@@ -469,6 +821,8 @@ async def run_post_seal_smart_diff(
 
     blocks_for_llm = []
     for idx, it in enumerate(changed, 1):
+        if it.get("table_diff_kind") == "row_reorder":
+            continue
         blocks_for_llm.append(
             {
                 "block_id": f"b{idx}",
@@ -485,40 +839,50 @@ async def run_post_seal_smart_diff(
     llm_used = True
     llm_notice = ""
 
-    try:
-        user_prompt = llm_gateway.render_prompt(
-            "diff_triage",
-            {"diff_blocks_json": json.dumps(blocks_for_llm[:30], ensure_ascii=False)},
-        )
-        triage_out = await llm_gateway.invoke_structured(
-            schema_cls=DiffTriageLlmOutput,
-            system_prompt="你是严谨的中国合同防篡改比对专家，请严格返回三色分级 JSON。",
-            user_prompt=user_prompt,
-        )
-        llm_summary = triage_out.summary
-        for dec in triage_out.decisions:
-            llm_decisions[dec.block_id] = {
-                "category": dec.category,
-                "title": dec.title,
-                "reason": dec.reason,
-            }
-    except Exception as exc:
-        llm_used = False
-        llm_notice = f"大模型语义分级未就绪，已使用确定性安全规则完成三色防篡改分级（原因：{exc}）"
+    if blocks_for_llm:
+        try:
+            user_prompt = llm_gateway.render_prompt(
+                "diff_triage",
+                {"diff_blocks_json": json.dumps(blocks_for_llm[:30], ensure_ascii=False)},
+            )
+            triage_out = await llm_gateway.invoke_structured(
+                schema_cls=DiffTriageLlmOutput,
+                system_prompt="你是严谨的中国合同防篡改比对专家，请严格返回三色分级 JSON。",
+                user_prompt=user_prompt,
+            )
+            llm_summary = triage_out.summary
+            for dec in triage_out.decisions:
+                llm_decisions[dec.block_id] = {
+                    "category": dec.category,
+                    "title": dec.title,
+                    "reason": dec.reason,
+                }
+        except Exception as exc:
+            llm_used = False
+            llm_notice = f"大模型语义分级未就绪，已使用确定性安全规则完成三色防篡改分级（原因：{exc}）"
 
     final_items: list[SmartDiffItemOut] = []
     for idx, it in enumerate(changed, 1):
         bid = f"b{idx}"
+        table_kind = it.get("table_diff_kind", "")
         h_cat, h_title, h_reason = _heuristic_classify_block(it)
-        if bid in llm_decisions:
+        if table_kind == "row_reorder":
+            cat, title, reason = h_cat, h_title, h_reason
+        elif bid in llm_decisions:
             cat = llm_decisions[bid]["category"]
             title = llm_decisions[bid]["title"] or h_title
             reason = llm_decisions[bid]["reason"] or h_reason
-            # 安全兜底：如果存在金额/比例数字变更却被误判为 noise，强制升级为 substantive
+            # 安全兜底：如果存在金额/比例/数字变更或表格结构不明却被误判为 noise/fillin，强制升级为 substantive
             changed_span = " ".join(s["text"] for s in it.get("segments", []) if s["op"] != "eq")
-            if cat == "noise" and _SUBSTANTIVE_NUM_PAT.search(changed_span):
+            if table_kind == "table_unclear" and cat != "substantive":
                 cat = "substantive"
-                reason = f"[安全兜底升级] 检测到数字/金额/比例变动：{reason}"
+                reason = f"[安全兜底升级] 表格结构无法唯一配对，需人工逐项核对：{reason}"
+            elif cat == "noise" and (
+                _SUBSTANTIVE_NUM_PAT.search(changed_span)
+                or table_kind in ("table_cell_change", "table_row_added", "table_row_removed")
+            ):
+                cat = "substantive"
+                reason = f"[安全兜底升级] 检测到数字/金额/比例或表格项变动：{reason}"
         else:
             cat, title, reason = h_cat, h_title, h_reason
 

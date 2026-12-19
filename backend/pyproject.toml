@@ -1,6 +1,6 @@
 [project]
 name = "local-contract-manager-backend"
-version = "0.1.0"
+version = "1.4.0"
 description = "Local single-machine AI contract management & financial guardrail system"
 requires-python = ">=3.11"
 dependencies = [

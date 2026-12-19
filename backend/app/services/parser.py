@@ -192,14 +192,14 @@ def _parse_docx_bytes(content: bytes) -> tuple[str, int]:
                 parts.append(txt)
         elif isinstance(child, CT_Tbl):
             tbl = Table(child, doc)
-            seen_tc_ids: set[int] = set()
+            seen_tcs: set[Any] = set()
             for row in tbl.rows:
                 cells: list[str] = []
                 for c in row.cells:
-                    tc_id = id(c._tc)
-                    if tc_id in seen_tc_ids:
+                    tc = c._tc
+                    if tc in seen_tcs:
                         continue
-                    seen_tc_ids.add(tc_id)
+                    seen_tcs.add(tc)
                     val = re.sub(r"\s+", " ", c.text.strip())
                     if val:
                         cells.append(val)

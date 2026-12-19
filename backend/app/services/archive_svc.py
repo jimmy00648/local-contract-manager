@@ -377,6 +377,124 @@ def cancel_staging(staging_id: str, note: str = "") -> dict[str, Any]:
     return {"ok": True, "tamper_blocked": has_sub}
 
 
+_SIGN_NORM_TRANS = str.maketrans("−－＋", "--+")
+_NUM_WITH_SIGN_PAT = r"([+\-])?\s*([0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)\s*(万)?\s*元"
+_FROM_TO_AMT_PAT = re.compile(
+    r"(?:由|从)[^0-9+\-。\n;；]{0,16}(?:人民币|RMB|￥|¥)?\s*"
+    + _NUM_WITH_SIGN_PAT
+    + r"[^。\n;；]{0,20}(调整为|变更为|改为|降至|降为|减至|减为|增至|增为|调至|调为)[^0-9+\-。\n;；]{0,16}(?:人民币|RMB|￥|¥)?\s*"
+    + _NUM_WITH_SIGN_PAT
+)
+_DECREASE_AMT_PAT = re.compile(
+    r"(减少|扣减|调减|核减|减免|降低|冲减|减收|减付|扣除|下调)"
+    r"(?:原?合同|采购|销售|服务|项目|协议|总|本次)?(?:金额|价款|费用|款项|总额|总价)?"
+    r"[^0-9+\-。\n;；]{0,16}"
+    + _NUM_WITH_SIGN_PAT
+)
+_INCREASE_AMT_PAT = re.compile(
+    r"(增加|调增|追加|新增|增补|上调|加收|增收|增付)"
+    r"(?:原?合同|采购|销售|服务|项目|协议|总|本次)?(?:金额|价款|费用|款项|总额|总价)?"
+    r"[^0-9+\-。\n;；]{0,16}"
+    + _NUM_WITH_SIGN_PAT
+)
+_NEUTRAL_CHANGE_AMT_PAT = re.compile(
+    r"(?:变更|调整|修改)(?:合同|采购|销售|服务|项目|协议|总)?(?:金额|价款|费用|款项|总额|总价)"
+    r"[^0-9+\-。\n;；]{0,16}"
+    + _NUM_WITH_SIGN_PAT
+)
+
+
+def _parse_signed_amount_groups(sign_str: str | None, num_str: str, unit_str: str | None) -> tuple[str, int]:
+    """返回 (显式符号 '+'/'-'/'', 绝对值分)。"""
+    val = abs(Decimal(num_str.replace(",", "")))
+    if unit_str == "万":
+        val *= Decimal("10000")
+    return (sign_str or ""), _yuan_to_cents(val)
+
+
+def _extract_supplement_amount_info(text: str) -> tuple[int, str, bool, str]:
+    """
+    针对补充协议/变更协议分别提取增减方向和绝对金额，再生成有符号变更额（分）：
+    返回 (signed_amount_cents, direction, has_conflict, conflict_reason)
+    - “减少 2 万元”与“减少 −2 万元”均识别为 -2,000,000 分（不双重取反）
+    - “增加 2 万元”识别为 +2,000,000 分
+    - 语义矛盾（如“增加 -2 万元”、“减少 +2 万元”、同时出现调增与调减、或仅写变更金额无方向）标记 conflict=True
+    """
+    norm = text.translate(_SIGN_NORM_TRANS)
+
+    # 1. 优先识别“由 X 元调整为/降至/增至 Y 元”
+    m_ft = _FROM_TO_AMT_PAT.search(norm)
+    if m_ft:
+        _, from_cents = _parse_signed_amount_groups(m_ft.group(1), m_ft.group(2), m_ft.group(3))
+        verb = m_ft.group(4)
+        _, to_cents = _parse_signed_amount_groups(m_ft.group(5), m_ft.group(6), m_ft.group(7))
+        delta = to_cents - from_cents
+        if verb in ("降至", "降为", "减至", "减为") and delta > 0:
+            return delta, "conflict", True, f"条款写明「{verb}」，但变更后金额高于原金额，请人工确认增减方向"
+        if verb in ("增至", "增为") and delta < 0:
+            return delta, "conflict", True, f"条款写明「{verb}」，但变更后金额低于原金额，请人工确认增减方向"
+        if delta < 0:
+            return delta, "decrease", False, ""
+        if delta > 0:
+            return delta, "increase", False, ""
+        return 0, "none", False, ""
+
+    # 2. 分别检索显式调减与显式调增
+    dec_matches = list(_DECREASE_AMT_PAT.finditer(norm))
+    inc_matches = list(_INCREASE_AMT_PAT.finditer(norm))
+
+    if dec_matches and inc_matches:
+        # 同时命中调增与调减（例如“增加/减少金额：20,000元”或多项增减并存），要求人工明确方向
+        first = dec_matches[0] if dec_matches[0].start() <= inc_matches[0].start() else inc_matches[0]
+        _, abs_cents = _parse_signed_amount_groups(first.group(2), first.group(3), first.group(4))
+        return abs_cents, "conflict", True, "补充协议同时包含调增与调减表述，请人工确认净变更方向与金额"
+
+    if dec_matches:
+        m = dec_matches[0]
+        kw = m.group(1)
+        explicit_sign, abs_cents = _parse_signed_amount_groups(m.group(2), m.group(3), m.group(4))
+        if explicit_sign == "+":
+            return (
+                -abs_cents,
+                "conflict",
+                True,
+                f"条款写明「{kw}」，但金额带有正号「+」，存在语义矛盾，请人工选择变更方向",
+            )
+        return -abs_cents, ("decrease" if abs_cents > 0 else "none"), False, ""
+
+    if inc_matches:
+        m = inc_matches[0]
+        kw = m.group(1)
+        explicit_sign, abs_cents = _parse_signed_amount_groups(m.group(2), m.group(3), m.group(4))
+        if explicit_sign == "-":
+            return (
+                abs_cents,
+                "conflict",
+                True,
+                f"条款写明「{kw}」，但金额带有负号「-」，存在语义矛盾，请人工选择变更方向",
+            )
+        return abs_cents, ("increase" if abs_cents > 0 else "none"), False, ""
+
+    # 3. 中性词“变更金额 / 调整金额”
+    m_neu = _NEUTRAL_CHANGE_AMT_PAT.search(norm)
+    if m_neu:
+        explicit_sign, abs_cents = _parse_signed_amount_groups(m_neu.group(1), m_neu.group(2), m_neu.group(3))
+        if explicit_sign == "-":
+            return -abs_cents, ("decrease" if abs_cents > 0 else "none"), False, ""
+        if explicit_sign == "+":
+            return abs_cents, ("increase" if abs_cents > 0 else "none"), False, ""
+        if abs_cents > 0:
+            return (
+                abs_cents,
+                "conflict",
+                True,
+                "条款仅写明「变更/调整金额」且未标注正负号或增减词，请人工确认调增或调减方向",
+            )
+        return 0, "none", False, ""
+
+    return 0, "none", False, ""
+
+
 def _heuristic_extract_fields(
     st: dict[str, Any],
     our_entities: list[dict[str, Any]],
@@ -444,18 +562,29 @@ def _heuristic_extract_fields(
                 p.is_designated_payee = True
                 break
 
-    # 抽取金额
+    # 抽取金额（补充协议分别识别增减方向与绝对金额，主合同按总价关键词提取）
     amount_cents = 0
+    amount_change_direction: str | None = None
+    amount_direction_conflict = False
+    amount_direction_conflict_reason = ""
     if not is_framework:
-        m_amt = re.search(
-            r"(?:总价|总额|总金额|合同金额|费用|变更金额|增加金额|减少金额)[^0-9\-]{0,16}(-?[0-9]{1,3}(?:,[0-9]{3})+|-?[0-9]+(?:\.[0-9]{1,2})?)\s*(万)?\s*元",
-            text,
-        )
-        if m_amt:
-            val = Decimal(m_amt.group(1).replace(",", ""))
-            if m_amt.group(2) == "万":
-                val *= Decimal("10000")
-            amount_cents = _yuan_to_cents(val)
+        if is_supplement:
+            (
+                amount_cents,
+                amount_change_direction,
+                amount_direction_conflict,
+                amount_direction_conflict_reason,
+            ) = _extract_supplement_amount_info(text)
+        else:
+            m_amt = re.search(
+                r"(?:总价|总额|总金额|合同金额|费用)[^0-9\-−－]{0,16}([+\-−－]?[0-9]{1,3}(?:,[0-9]{3})+|[+\-−－]?[0-9]+(?:\.[0-9]{1,2})?)\s*(万)?\s*元",
+                text,
+            )
+            if m_amt:
+                val = Decimal(m_amt.group(1).translate(_SIGN_NORM_TRANS).replace(",", ""))
+                if m_amt.group(2) == "万":
+                    val *= Decimal("10000")
+                amount_cents = _yuan_to_cents(val)
 
     # 抽取日期
     dates = re.findall(r"(20\d{2})[-年/.](\d{1,2})[-月/.](\d{1,2})日?", text)
@@ -481,6 +610,9 @@ def _heuristic_extract_fields(
         "currency": "CNY",
         "tax_rate_percent": None,
         "original_amount_cents": amount_cents,
+        "amount_change_direction": amount_change_direction,
+        "amount_direction_conflict": amount_direction_conflict,
+        "amount_direction_conflict_reason": amount_direction_conflict_reason,
         "subject_matter": title,
         "sign_date": norm_dates[0] if norm_dates else None,
         "effective_date": norm_dates[0] if norm_dates else None,
@@ -639,6 +771,35 @@ async def _compute_extraction_core(
             for idx, s in enumerate(ext.schedules, 1)
         ]
 
+        ext_amount_cents = 0 if ext.pricing_mode == "framework_open" else _yuan_to_cents(ext.amount_yuan)
+        ext_dir: str | None = None
+        ext_conflict = False
+        ext_conflict_reason = ""
+        if ext.contract_category == "supplement" and ext.pricing_mode != "framework_open":
+            det_cents, det_dir, det_conflict, det_reason = _extract_supplement_amount_info(st["normalized_text"])
+            if det_conflict:
+                ext_dir = "conflict"
+                ext_conflict = True
+                ext_conflict_reason = det_reason
+            elif det_dir == "decrease" and ext_amount_cents > 0 and abs(ext_amount_cents) == abs(det_cents):
+                # 兜底纠偏：正文明确调减而模型漏掉负号时自动更正为负数
+                ext_amount_cents = -abs(ext_amount_cents)
+                ext_dir = "decrease"
+            elif det_dir == "decrease" and ext_amount_cents > 0:
+                ext_dir = "conflict"
+                ext_conflict = True
+                ext_conflict_reason = "正文提示调减金额，但大模型抽取为正值，请人工确认增减方向"
+            elif det_dir == "increase" and ext_amount_cents < 0:
+                ext_dir = "conflict"
+                ext_conflict = True
+                ext_conflict_reason = "正文提示调增金额，但大模型抽取为负值，请人工确认增减方向"
+            elif ext_amount_cents < 0:
+                ext_dir = "decrease"
+            elif ext_amount_cents > 0:
+                ext_dir = "increase"
+            else:
+                ext_dir = "none"
+
         data = {
             "contract_no": ext.contract_no or fallback["contract_no"],
             "title": ext.title or fallback["title"],
@@ -650,7 +811,10 @@ async def _compute_extraction_core(
             "pricing_mode": ext.pricing_mode,
             "currency": ext.currency or "CNY",
             "tax_rate_percent": ext.tax_rate_percent,
-            "original_amount_cents": 0 if ext.pricing_mode == "framework_open" else _yuan_to_cents(ext.amount_yuan),
+            "original_amount_cents": ext_amount_cents,
+            "amount_change_direction": ext_dir,
+            "amount_direction_conflict": ext_conflict,
+            "amount_direction_conflict_reason": ext_conflict_reason,
             "subject_matter": ext.subject_matter or ext.title or fallback["subject_matter"],
             "sign_date": ext.sign_date or fallback["sign_date"],
             "effective_date": ext.effective_date or fallback["effective_date"],
@@ -1147,17 +1311,34 @@ def commit_archive(staging_id: str, payload: ArchiveCommitRequest) -> ArchivedCo
         return get_archived_contract_detail(conn, contract_id)
 
 
-def _row_to_summary(conn: sqlite3.Connection, row: sqlite3.Row) -> ArchivedContractSummary:
-    cp_rows = conn.execute(
-        "SELECT party_name_raw FROM contract_parties WHERE contract_id = ? AND is_our_entity = 0 ORDER BY sort_order ASC",
-        (row["id"],),
-    ).fetchall()
-    sup_cnt = conn.execute(
-        "SELECT COUNT(*) AS cnt FROM contracts WHERE parent_contract_id = ? AND status IN ('archived', 'closed')",
-        (row["id"],),
-    ).fetchone()["cnt"]
+def _row_to_summary(
+    conn: sqlite3.Connection,
+    row: sqlite3.Row,
+    *,
+    parties_by_cid: dict[int, list[str]] | None = None,
+    sup_cnt_by_cid: dict[int, int] | None = None,
+) -> ArchivedContractSummary:
+    cid = int(row["id"])
+    if parties_by_cid is not None:
+        cp_names = parties_by_cid.get(cid, [])
+    else:
+        cp_rows = conn.execute(
+            "SELECT party_name_raw FROM contract_parties WHERE contract_id = ? AND is_our_entity = 0 ORDER BY sort_order ASC",
+            (cid,),
+        ).fetchall()
+        cp_names = [r["party_name_raw"] for r in cp_rows]
+
+    if sup_cnt_by_cid is not None:
+        sup_cnt = sup_cnt_by_cid.get(cid, 0)
+    else:
+        sup_cnt = int(
+            conn.execute(
+                "SELECT COUNT(*) AS cnt FROM contracts WHERE parent_contract_id = ? AND status IN ('archived', 'closed')",
+                (cid,),
+            ).fetchone()["cnt"]
+        )
     return ArchivedContractSummary(
-        id=row["id"],
+        id=cid,
         contract_no=row["contract_no"] or "",
         title=row["title"],
         our_entity_id=row["our_entity_id"],
@@ -1177,7 +1358,7 @@ def _row_to_summary(conn: sqlite3.Connection, row: sqlite3.Row) -> ArchivedContr
         archived_with_diff_override=bool(row["archived_with_diff_override"]),
         diff_override_reason=row["diff_override_reason"] or "",
         supplement_count=int(sup_cnt),
-        counterparty_names="、".join(r["party_name_raw"] for r in cp_rows),
+        counterparty_names="、".join(cp_names),
         archived_version_id=row["archived_version_id"],
         created_at=row["created_at"],
     )
@@ -1221,7 +1402,32 @@ def list_archived_contracts(
         params.extend([kw, kw, kw, kw])
     sql += " ORDER BY c.id DESC"
     rows = conn.execute(sql, params).fetchall()
-    return [_row_to_summary(conn, r) for r in rows]
+    if not rows:
+        return []
+
+    parties_by_cid: dict[int, list[str]] = {}
+    for pr in conn.execute(
+        """
+        SELECT contract_id, party_name_raw
+        FROM contract_parties
+        WHERE is_our_entity = 0
+        ORDER BY contract_id, sort_order ASC, id ASC
+        """
+    ).fetchall():
+        parties_by_cid.setdefault(int(pr["contract_id"]), []).append(pr["party_name_raw"])
+
+    sup_cnt_by_cid = {
+        int(sr["parent_contract_id"]): int(sr["cnt"])
+        for sr in conn.execute(
+            """
+            SELECT parent_contract_id, COUNT(*) AS cnt
+            FROM contracts
+            WHERE parent_contract_id IS NOT NULL AND status IN ('archived', 'closed')
+            GROUP BY parent_contract_id
+            """
+        ).fetchall()
+    }
+    return [_row_to_summary(conn, r, parties_by_cid=parties_by_cid, sup_cnt_by_cid=sup_cnt_by_cid) for r in rows]
 
 
 def get_archived_contract_detail(conn: sqlite3.Connection, contract_id: int) -> ArchivedContractDetail:
@@ -1259,18 +1465,60 @@ def get_archived_contract_detail(conn: sqlite3.Connection, contract_id: int) -> 
         "SELECT * FROM payment_schedules WHERE contract_id = ? ORDER BY seq_no ASC, id ASC",
         (contract_id,),
     ).fetchall()
-    schedules = [
-        ArchiveScheduleInput(
-            id=r["id"],
-            seq_no=r["seq_no"],
-            milestone_name=r["milestone_name"],
-            ratio_percent=r["ratio_percent"],
-            planned_amount_cents=int(r["planned_amount_cents"]),
-            due_date=r["due_date"],
-            trigger_condition=r["trigger_condition"] or "",
+    paid_by_sch = {
+        int(x["schedule_id"]): int(x["s"])
+        for x in conn.execute(
+            """
+            SELECT schedule_id, COALESCE(SUM(amount_cents), 0) AS s
+            FROM payment_applications
+            WHERE contract_id = ? AND schedule_id IS NOT NULL AND status = 'paid'
+            GROUP BY schedule_id
+            """,
+            (contract_id,),
+        ).fetchall()
+    }
+    rec_by_sch = {
+        int(x["schedule_id"]): int(x["s"])
+        for x in conn.execute(
+            """
+            SELECT schedule_id, COALESCE(SUM(amount_cents), 0) AS s
+            FROM receipt_records
+            WHERE contract_id = ? AND schedule_id IS NOT NULL
+            GROUP BY schedule_id
+            """,
+            (contract_id,),
+        ).fetchall()
+    }
+    unallocated_receipt_cents = int(
+        conn.execute(
+            """
+            SELECT COALESCE(SUM(amount_cents), 0) AS s
+            FROM receipt_records
+            WHERE contract_id = ? AND schedule_id IS NULL
+            """,
+            (contract_id,),
+        ).fetchone()["s"]
+    )
+    schedules = []
+    for r in s_rows:
+        sid = int(r["id"])
+        planned = int(r["planned_amount_cents"])
+        executed = paid_by_sch.get(sid, 0) + rec_by_sch.get(sid, 0)
+        rem = max(0, planned - executed)
+        schedules.append(
+            ArchiveScheduleInput(
+                id=sid,
+                seq_no=r["seq_no"],
+                milestone_name=r["milestone_name"],
+                ratio_percent=r["ratio_percent"],
+                planned_amount_cents=planned,
+                executed_amount_cents=executed,
+                remaining_amount_cents=rem,
+                status=r["status"] or "unpaid",
+                due_date=r["due_date"],
+                trigger_condition=r["trigger_condition"] or "",
+            )
         )
-        for r in s_rows
-    ]
 
     sup_rows = conn.execute(
         """
@@ -1314,6 +1562,7 @@ def get_archived_contract_detail(conn: sqlite3.Connection, contract_id: int) -> 
         schedules=schedules,
         supplements=supplements,
         diff_report=diff_out,
+        unallocated_receipt_cents=unallocated_receipt_cents,
     )
 
 

@@ -184,12 +184,16 @@ async def list_ai_presets(conn: sqlite3.Connection = Depends(get_db)) -> AiModel
     cur_base = str(llm_cfg.get("base_url", "")).strip().rstrip("/")
     cur_model = str(llm_cfg.get("model", "")).strip()
 
-    (ollama_ok, ollama_models), (lmstudio_ok, lmstudio_models), (local8080_ok, local8080_models) = (
-        await asyncio.gather(
-            _probe_openai_models("http://127.0.0.1:11434/v1"),
-            _probe_openai_models("http://127.0.0.1:1234/v1"),
-            _probe_openai_models("http://127.0.0.1:8080/v1"),
-        )
+    (
+        (ollama_ok, ollama_models),
+        (lmstudio_ok, lmstudio_models),
+        (local8080_ok, local8080_models),
+        (local8081_ok, local8081_models),
+    ) = await asyncio.gather(
+        _probe_openai_models("http://127.0.0.1:11434/v1"),
+        _probe_openai_models("http://127.0.0.1:1234/v1"),
+        _probe_openai_models("http://127.0.0.1:8080/v1"),
+        _probe_openai_models("http://127.0.0.1:8081/v1"),
     )
 
     presets: list[AiModelPreset] = []
@@ -257,7 +261,23 @@ async def list_ai_presets(conn: sqlite3.Connection = Depends(get_db)) -> AiModel
         )
     )
 
-    # 3. 通用本地 OpenAI 兼容服务（llama.cpp / vLLM，端口 8080）
+    # 3. 通用本地 OpenAI 兼容服务（llama.cpp / vLLM，端口 8080 / 8081）
+    if local8081_ok and local8081_models:
+        presets.append(
+            AiModelPreset(
+                id="local-openai-8081",
+                label=f"{local8081_models[0]}（本地 8081 服务）",
+                provider="local",
+                llm_mode="local",
+                llm_base_url="http://127.0.0.1:8081/v1",
+                llm_model=local8081_models[0],
+                recommended_timeout_sec=180,
+                recommended_temperature=0.1,
+                badge="本地 8081",
+                description="本机 8081 端口实时探测到的 OpenAI 兼容推理服务（llama.cpp / vLLM）",
+                online=True,
+            )
+        )
     if local8080_ok and local8080_models:
         presets.append(
             AiModelPreset(

@@ -5,6 +5,10 @@ import { api, type DashboardSummary } from '../api/client'
 interface DashboardPageProps {
   selectedEntityId: string
   onNavigate: (nav: 'review' | 'archive' | 'finance' | 'reports') => void
+  onOpenReviewContract?: (contractId: number) => void
+  onOpenArchiveContract?: (contractId: number) => void
+  onOpenFinanceTarget?: (target: { tab: 'payment' | 'receipt'; contractId: number; scheduleId?: number | null }) => void
+  onOpenReportContract?: (keyword: string) => void
   onNotify: (msg: string) => void
 }
 
@@ -12,7 +16,15 @@ function fmtCents(c: number): string {
   return '¥' + (c / 100).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 }
 
-export const DashboardPage: React.FC<DashboardPageProps> = ({ selectedEntityId, onNavigate, onNotify }) => {
+export const DashboardPage: React.FC<DashboardPageProps> = ({
+  selectedEntityId,
+  onNavigate,
+  onOpenReviewContract,
+  onOpenArchiveContract,
+  onOpenFinanceTarget,
+  onOpenReportContract,
+  onNotify,
+}) => {
   const [data, setData] = useState<DashboardSummary | null>(null)
 
   useEffect(() => {
@@ -66,6 +78,11 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ selectedEntityId, 
           </div>
           <div className="mt-1.5 text-[11.5px] text-slate-400">
             已累计核销收款：{fmtCents(data.received_total_cents)}
+            {(data.unallocated_receipt_total_cents || 0) > 0 && (
+              <span className="ml-1.5 text-amber-600 font-medium">
+                （含未分配回款 {fmtCents(data.unallocated_receipt_total_cents || 0)}）
+              </span>
+            )}
           </div>
         </div>
 
@@ -157,45 +174,79 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ selectedEntityId, 
                   <th className="px-4 py-2.5">预警类型</th>
                   <th className="px-4 py-2.5">关联合同 / 客商</th>
                   <th className="px-4 py-2.5">节点日期</th>
-                  <th className="px-4 py-2.5">金额 / 说明</th>
+                  <th className="px-4 py-2.5">剩余金额 / 说明</th>
+                  <th className="px-4 py-2.5 text-right">快捷办理</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {data.upcoming_alerts.length === 0 ? (
                   <tr>
-                    <td colSpan={4} className="px-4 py-10 text-center text-slate-400">
+                    <td colSpan={5} className="px-4 py-10 text-center text-slate-400">
                       未来 30 天内暂无临近到期合同或待收付款节点。
                     </td>
                   </tr>
                 ) : (
-                  data.upcoming_alerts.map((a, i) => (
-                    <tr key={i} className="hover:bg-slate-50">
-                      <td className="px-4 py-2.5">
-                        <span
-                          className={`rounded-full px-2 py-0.5 font-semibold ${
-                            a.severity === 'rose'
-                              ? 'bg-rose-100 text-rose-700'
-                              : a.severity === 'emerald'
-                              ? 'bg-emerald-100 text-emerald-700'
-                              : 'bg-amber-100 text-amber-800'
-                          }`}
-                        >
-                          {a.badge_label}
-                        </span>
-                      </td>
-                      <td className="px-4 py-2.5">
-                        <div className="font-bold text-slate-900">{a.contract_title}</div>
-                        <div className="text-[11px] text-slate-400">{a.counterparty_name}</div>
-                      </td>
-                      <td className="px-4 py-2.5 font-mono">{a.due_date}</td>
-                      <td className="px-4 py-2.5">
-                        {a.amount_cents !== null && (
-                          <div className="font-mono font-bold text-slate-900">{fmtCents(a.amount_cents)}</div>
-                        )}
-                        <div className="text-[11px] text-slate-500">{a.description}</div>
-                      </td>
-                    </tr>
-                  ))
+                  data.upcoming_alerts.map((a, i) => {
+                    const isExpiry = a.alert_type === 'contract_expiry'
+                    const isRec = a.direction === 'receivable' || a.alert_type === 'receivable_due'
+                    return (
+                      <tr key={i} className="hover:bg-slate-50">
+                        <td className="px-4 py-2.5">
+                          <span
+                            className={`rounded-full px-2 py-0.5 font-semibold ${
+                              a.severity === 'rose'
+                                ? 'bg-rose-100 text-rose-700'
+                                : a.severity === 'emerald'
+                                ? 'bg-emerald-100 text-emerald-700'
+                                : 'bg-amber-100 text-amber-800'
+                            }`}
+                          >
+                            {a.badge_label}
+                          </span>
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <div className="font-bold text-slate-900">{a.contract_title}</div>
+                          <div className="text-[11px] text-slate-400">{a.counterparty_name}</div>
+                        </td>
+                        <td className="px-4 py-2.5 font-mono">{a.due_date}</td>
+                        <td className="px-4 py-2.5">
+                          {a.amount_cents !== null && (
+                            <div className="font-mono font-bold text-slate-900">{fmtCents(a.amount_cents)}</div>
+                          )}
+                          <div className="text-[11px] text-slate-500">{a.description}</div>
+                        </td>
+                        <td className="px-4 py-2.5 text-right">
+                          {isExpiry ? (
+                            <button
+                              onClick={() =>
+                                onOpenReportContract ? onOpenReportContract(a.contract_title) : onNavigate('reports')
+                              }
+                              className="rounded-md border border-slate-300 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                            >
+                              查台账
+                            </button>
+                          ) : (
+                            <button
+                              onClick={() =>
+                                onOpenFinanceTarget
+                                  ? onOpenFinanceTarget({
+                                      tab: isRec ? 'receipt' : 'payment',
+                                      contractId: a.contract_id,
+                                      scheduleId: a.schedule_id ?? null,
+                                    })
+                                  : onNavigate('finance')
+                              }
+                              className={`rounded-md px-2.5 py-1 text-[11px] font-semibold text-white ${
+                                isRec ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-indigo-600 hover:bg-indigo-700'
+                              }`}
+                            >
+                              {isRec ? '去收款' : '去付款'}
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    )
+                  })
                 )}
               </tbody>
             </table>
@@ -217,7 +268,15 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ selectedEntityId, 
                     <div className="text-[11px] text-slate-400">#{r.id} · 更新于 {r.updated_at.slice(0, 10)}</div>
                   </div>
                   <button
-                    onClick={() => onNavigate(r.status === 'approved_pre_seal' ? 'archive' : 'review')}
+                    onClick={() => {
+                      if (r.status === 'approved_pre_seal') {
+                        if (onOpenArchiveContract) onOpenArchiveContract(r.id)
+                        else onNavigate('archive')
+                      } else {
+                        if (onOpenReviewContract) onOpenReviewContract(r.id)
+                        else onNavigate('review')
+                      }
+                    }}
                     className="rounded-md border border-slate-300 px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50"
                   >
                     {r.status === 'approved_pre_seal' ? '去归档' : '去审批'}

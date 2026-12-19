@@ -156,6 +156,23 @@ export interface RevisionDiff {
   items: ClauseDiffItem[]
 }
 
+export interface ReviewBatchFailure {
+  batch_index: number
+  clause_range: string
+  error: string
+}
+
+export interface ReviewExecutionMeta {
+  rule_engine_done: boolean
+  rule_hit_count: number
+  llm_status: 'completed' | 'partial' | 'failed' | 'skipped'
+  total_clauses: number
+  llm_covered_clauses: number
+  llm_batch_count: number
+  llm_failed_batches: ReviewBatchFailure[]
+  llm_notice: string
+}
+
 export interface ReviewDetail {
   contract_id: number
   title: string
@@ -182,6 +199,7 @@ export interface ReviewDetail {
   approve_block_reason: string
   llm_used: boolean
   llm_notice: string
+  review_meta?: ReviewExecutionMeta
   possible_parent_reviews: Array<{
     contract_id: number
     title: string
@@ -251,10 +269,14 @@ export interface ArchivePartyInput {
 }
 
 export interface ArchiveScheduleInput {
+  id?: number | null
   seq_no: number
   milestone_name: string
   ratio_percent: number | null
   planned_amount_cents: number
+  executed_amount_cents?: number
+  remaining_amount_cents?: number | null
+  status?: string
   due_date: string | null
   trigger_condition: string
 }
@@ -286,6 +308,9 @@ export interface ArchiveExtractFormResponse {
   currency: string
   tax_rate_percent: number | null
   original_amount_cents: number
+  amount_change_direction?: 'increase' | 'decrease' | 'conflict' | 'none' | null
+  amount_direction_conflict?: boolean
+  amount_direction_conflict_reason?: string
   subject_matter: string
   sign_date: string | null
   effective_date: string | null
@@ -329,6 +354,13 @@ export interface PaymentGuardrailAlert {
   detail: string
 }
 
+export interface PaymentGuardrailCheckItem {
+  key: 'contract_limit' | 'schedule_limit' | 'payee_account' | 'duplicate_check'
+  label: string
+  status: 'passed' | 'pending_input' | 'skipped' | 'alert'
+  summary: string
+}
+
 export interface PaymentGuardrailResult {
   contract_id: number
   contract_title: string
@@ -347,6 +379,25 @@ export interface PaymentGuardrailResult {
   is_account_mismatch: boolean
   is_suspected_duplicate: boolean
   alerts: PaymentGuardrailAlert[]
+  checks?: PaymentGuardrailCheckItem[]
+  passed_check_count?: number
+  pending_check_count?: number
+  total_check_count?: number
+}
+
+export interface PaymentCandidateContract {
+  contract_id: number
+  contract_no: string
+  title: string
+  pricing_mode: string
+  effective_amount_cents: number
+  paid_cents: number
+  inflight_cents: number
+  payee_name: string
+  bank_account: string
+  score: number
+  confidence?: 'high' | 'medium' | 'low'
+  match_reasons?: string[]
 }
 
 export interface PaymentScanResponse {
@@ -366,6 +417,9 @@ export interface PaymentScanResponse {
   referenced_contract_title: string
   matched_contract_id: number | null
   matched_schedule_id: number | null
+  match_confidence?: 'high' | 'medium' | 'low' | 'none'
+  match_status_message?: string
+  candidates?: PaymentCandidateContract[]
   guardrail: PaymentGuardrailResult | null
 }
 
@@ -424,6 +478,7 @@ export interface ContractLedgerRow {
   supplement_count: number
   executed_cents: number
   inflight_cents: number
+  unallocated_receipt_cents?: number
   remaining_cents: number | null
   progress_percent: number
   effective_date: string | null
@@ -455,7 +510,7 @@ export interface CashflowLedgerRow {
 export interface CounterpartyLedgerRow {
   counterparty_id: number
   name: string
-  roles: Array<'vendor' | 'customer'>
+  roles: Array<'vendor' | 'customer' | 'participant'>
   contract_count: number
   payable_total_cents: number
   paid_cents: number
@@ -465,6 +520,8 @@ export interface CounterpartyLedgerRow {
   receivable_remaining_cents: number
   alert_count: number
   default_bank_account: string
+  needs_allocation_review?: boolean
+  allocation_note?: string
 }
 
 export interface DashboardSummary {
@@ -474,6 +531,7 @@ export interface DashboardSummary {
   inflight_payable_cents: number
   receivable_remaining_cents: number
   received_total_cents: number
+  unallocated_receipt_total_cents?: number
   pending_review_count: number
   approved_pre_seal_count: number
   high_risk_identified_count: number
@@ -484,6 +542,8 @@ export interface DashboardSummary {
     badge_label: string
     severity: 'rose' | 'amber' | 'emerald' | 'indigo'
     contract_id: number
+    schedule_id?: number | null
+    direction?: string
     contract_title: string
     counterparty_name: string
     due_date: string
@@ -497,6 +557,7 @@ export interface DashboardSummary {
 export interface ArchivedContractDetail extends ArchivedContractSummary {
   parties: ArchivePartyInput[]
   schedules: Array<ArchiveScheduleInput & { id?: number }>
+  unallocated_receipt_cents?: number
 }
 
 export interface BackgroundTask {
@@ -807,10 +868,23 @@ export const api = {
     const suffix = qs.toString() ? `?${qs.toString()}` : ''
     return request<CounterpartyLedgerRow[]>(`/api/v1/reports/counterparties${suffix}`)
   },
-  exportLedgerExcel: async (ledger: 'contracts' | 'cashflow' | 'counterparties', params?: { our_entity_id?: string; direction?: string; keyword?: string }) => {
+  exportLedgerExcel: async (
+    ledger: 'contracts' | 'cashflow' | 'counterparties',
+    params?: {
+      our_entity_id?: string
+      direction?: string
+      role?: string
+      only_alerts?: boolean
+      cf_type?: string
+      keyword?: string
+    },
+  ) => {
     const qs = new URLSearchParams({ ledger })
     if (params?.our_entity_id && params.our_entity_id !== 'ALL') qs.set('our_entity_id', params.our_entity_id)
     if (params?.direction && params.direction !== 'ALL') qs.set('direction', params.direction)
+    if (params?.role && params.role !== 'all') qs.set('role', params.role)
+    if (params?.only_alerts) qs.set('only_alerts', 'true')
+    if (params?.cf_type && params.cf_type !== 'all') qs.set('cf_type', params.cf_type)
     if (params?.keyword) qs.set('keyword', params.keyword)
     const res = await fetch(`/api/v1/reports/export?${qs.toString()}`, { credentials: 'include' })
     if (!res.ok) throw new Error('导出 Excel 失败')

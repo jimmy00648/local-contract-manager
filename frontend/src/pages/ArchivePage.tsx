@@ -39,9 +39,12 @@ interface ArchivePageProps {
   openedTask: BackgroundTask | null
   onConsumeOpenedTask: () => void
   onOpenReviewContract?: (contractId: number) => void
+  focusMatchContractId?: number | null
+  onConsumeFocusMatchContract?: () => void
 }
 
 const ARCHIVE_SESSION_KEY = 'contract_mgr_active_staging_id'
+const ARCHIVE_STEP3_DRAFT_KEY = 'qidun_draft_archive_step3_v1'
 
 function formatCents(cents: number): string {
   return '¥' + (cents / 100).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -69,6 +72,8 @@ export const ArchivePage: React.FC<ArchivePageProps> = ({
   openedTask,
   onConsumeOpenedTask,
   onOpenReviewContract,
+  focusMatchContractId,
+  onConsumeFocusMatchContract,
 }) => {
   const [approvedList, setApprovedList] = useState<ReviewQueueItem[]>([])
   const [unapprovedReviews, setUnapprovedReviews] = useState<ReviewQueueItem[]>([])
@@ -89,6 +94,35 @@ export const ArchivePage: React.FC<ArchivePageProps> = ({
 
   const [form, setForm] = useState<ArchiveExtractFormResponse | null>(null)
   const [amountYuanInput, setAmountYuanInput] = useState('0.00')
+  const [supplementDirection, setSupplementDirection] = useState<'increase' | 'decrease' | ''>('increase')
+  const [draftHydrated, setDraftHydrated] = useState(false)
+  const [step3DraftRestored, setStep3DraftRestored] = useState(false)
+
+  const applyExtractedForm = (extracted: ArchiveExtractFormResponse) => {
+    setForm(extracted)
+    setStep3DraftRestored(false)
+    setShowUploader(false)
+    setShowForceBox(false)
+    try {
+      window.sessionStorage.setItem(ARCHIVE_SESSION_KEY, extracted.staging_id)
+    } catch {
+      // ignore storage quota errors
+    }
+    if (extracted.contract_category === 'supplement') {
+      const absCents = Math.abs(extracted.original_amount_cents)
+      setAmountYuanInput(centsToYuanStr(absCents))
+      if (extracted.amount_direction_conflict || extracted.amount_change_direction === 'conflict') {
+        setSupplementDirection('')
+      } else if (extracted.original_amount_cents < 0 || extracted.amount_change_direction === 'decrease') {
+        setSupplementDirection('decrease')
+      } else {
+        setSupplementDirection('increase')
+      }
+    } else {
+      setAmountYuanInput(centsToYuanStr(extracted.original_amount_cents))
+      setSupplementDirection('increase')
+    }
+  }
 
   const refreshLists = async () => {
     try {
@@ -111,6 +145,7 @@ export const ArchivePage: React.FC<ArchivePageProps> = ({
   const applyInspectResult = (res: ArchiveInspectResponse, bannerText?: string) => {
     setInspectRes(res)
     setForm(null)
+    setStep3DraftRestored(false)
     setShowUploader(false)
     setShowForceBox(false)
     setOverrideReason('')
@@ -118,25 +153,88 @@ export const ArchivePage: React.FC<ArchivePageProps> = ({
     if (bannerText) setLoadedBanner(bannerText)
     try {
       window.sessionStorage.setItem(ARCHIVE_SESSION_KEY, res.staging_id)
+      window.sessionStorage.removeItem(ARCHIVE_STEP3_DRAFT_KEY)
     } catch {
       // ignore storage quota errors
     }
   }
 
-  // 页面重新切回时，若存在未提交的暂存会话且没有新任务传入，自动恢复上次识别结果避免丢失
+  // 从工作台「去归档」直达时预选对应待盖章合同并展开上传区
   useEffect(() => {
-    if (openedTask || inspectRes || form) return
-    let savedId = ''
-    try {
-      savedId = window.sessionStorage.getItem(ARCHIVE_SESSION_KEY) || ''
-    } catch {
+    if (!focusMatchContractId) return
+    setManualMatchId(String(focusMatchContractId))
+    setShowUploader(true)
+    onNotify(`已预选待盖章合同 #${focusMatchContractId}，请上传盖章扫描件进行防篡改比对与归档`)
+    onConsumeFocusMatchContract?.()
+  }, [focusMatchContractId])
+
+  // 页面重新切回时，优先恢复未提交的 Step 3 草稿（校验暂存仍存在），否则恢复 Step 2 识别结果
+  useEffect(() => {
+    if (openedTask || focusMatchContractId || inspectRes || form) {
+      setDraftHydrated(true)
       return
     }
-    if (!savedId) return
+    let rawStep3 = ''
+    let savedId = ''
+    try {
+      rawStep3 = window.sessionStorage.getItem(ARCHIVE_STEP3_DRAFT_KEY) || ''
+      savedId = window.sessionStorage.getItem(ARCHIVE_SESSION_KEY) || ''
+    } catch {
+      setDraftHydrated(true)
+      return
+    }
+
+    if (rawStep3) {
+      try {
+        const draft = JSON.parse(rawStep3) as {
+          form?: ArchiveExtractFormResponse
+          amountYuanInput?: string
+          supplementDirection?: 'increase' | 'decrease' | ''
+        }
+        if (draft.form?.staging_id) {
+          const sid = draft.form.staging_id
+          api
+            .getArchiveStaging(sid, true)
+            .then((live) => {
+              setInspectRes(live)
+              setForm(draft.form!)
+              setAmountYuanInput(draft.amountYuanInput ?? centsToYuanStr(draft.form!.original_amount_cents))
+              setSupplementDirection(draft.supplementDirection ?? 'increase')
+              setShowUploader(false)
+              setShowForceBox(false)
+              setStep3DraftRestored(true)
+              setLoadedBanner(`📝 已自动恢复上次未提交的归档表单草稿：《${draft.form!.title}》`)
+              setDraftHydrated(true)
+            })
+            .catch(() => {
+              try {
+                window.sessionStorage.removeItem(ARCHIVE_STEP3_DRAFT_KEY)
+                window.sessionStorage.removeItem(ARCHIVE_SESSION_KEY)
+              } catch {
+                // ignore
+              }
+              setDraftHydrated(true)
+            })
+          return
+        }
+      } catch {
+        try {
+          window.sessionStorage.removeItem(ARCHIVE_STEP3_DRAFT_KEY)
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    if (!savedId) {
+      setDraftHydrated(true)
+      return
+    }
     api
       .getArchiveStaging(savedId, true)
       .then((live) => {
         applyInspectResult(live)
+        setDraftHydrated(true)
       })
       .catch(() => {
         try {
@@ -144,8 +242,27 @@ export const ArchivePage: React.FC<ArchivePageProps> = ({
         } catch {
           // ignore
         }
+        setDraftHydrated(true)
       })
   }, [])
+
+  // 自动暂存 Step 3 编辑中的表单草稿，切走页面再切回不丢数据
+  useEffect(() => {
+    if (!draftHydrated) return
+    if (!form) return
+    try {
+      window.sessionStorage.setItem(
+        ARCHIVE_STEP3_DRAFT_KEY,
+        JSON.stringify({
+          form,
+          amountYuanInput,
+          supplementDirection,
+        }),
+      )
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [draftHydrated, form, amountYuanInput, supplementDirection])
 
   // 静默轮询后台预抽取进度：看差异的十几秒内预抽完成即自动切换为「秒开就绪」
   useEffect(() => {
@@ -202,10 +319,7 @@ export const ArchivePage: React.FC<ArchivePageProps> = ({
       }
     } else if (taskSnapshot.task_type === 'archive_extract' && taskSnapshot.result_data?.staging_id) {
       const extracted = taskSnapshot.result_data as unknown as ArchiveExtractFormResponse
-      setForm(extracted)
-      setShowUploader(false)
-      setAmountYuanInput(centsToYuanStr(extracted.original_amount_cents))
-      setShowForceBox(false)
+      applyExtractedForm(extracted)
       setLoadedBanner(`已载入后台 AI 要素抽取结果：《${extracted.title}》，请核对下方表单后正式入账`)
       onNotify(`✅ 已载入《${extracted.title}》AI 结构化要素表单，请核对后正式归档`)
     }
@@ -214,10 +328,12 @@ export const ArchivePage: React.FC<ArchivePageProps> = ({
   const clearActiveStaging = () => {
     setInspectRes(null)
     setForm(null)
+    setStep3DraftRestored(false)
     setShowUploader(true)
     setLoadedBanner('')
     try {
       window.sessionStorage.removeItem(ARCHIVE_SESSION_KEY)
+      window.sessionStorage.removeItem(ARCHIVE_STEP3_DRAFT_KEY)
     } catch {
       // ignore
     }
@@ -285,10 +401,7 @@ export const ArchivePage: React.FC<ArchivePageProps> = ({
           overrideReason,
           skipAi,
         )
-        setForm(extracted)
-        setShowUploader(false)
-        setAmountYuanInput(centsToYuanStr(extracted.original_amount_cents))
-        setShowForceBox(false)
+        applyExtractedForm(extracted)
         setLoadedBanner(
           skipAi
             ? `⚡ 已用本地规则秒开《${extracted.title}》核对表单（跳过大模型等待），请核对后入账`
@@ -316,9 +429,29 @@ export const ArchivePage: React.FC<ArchivePageProps> = ({
     }
   }
 
+  const computeSignedOriginalAmountCents = (): number => {
+    if (!form || form.pricing_mode === 'framework_open') return 0
+    const rawCents = yuanStrToCents(amountYuanInput)
+    if (form.contract_category === 'supplement') {
+      const absCents = Math.abs(rawCents)
+      if (absCents === 0) return 0
+      return supplementDirection === 'decrease' ? -absCents : absCents
+    }
+    return rawCents
+  }
+
   const handleCommit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!form) return
+    if (
+      form.contract_category === 'supplement' &&
+      form.pricing_mode !== 'framework_open' &&
+      Math.abs(yuanStrToCents(amountYuanInput)) > 0 &&
+      !supplementDirection
+    ) {
+      onNotify('⚠️ 补充协议金额存在增减方向冲突或未明确方向，请先选择「调增 (+)」或「调减 (-)」后再入账！')
+      return
+    }
     setCommitting(true)
     try {
       const payload = {
@@ -332,7 +465,7 @@ export const ArchivePage: React.FC<ArchivePageProps> = ({
         pricing_mode: form.pricing_mode,
         currency: form.currency,
         tax_rate_percent: form.tax_rate_percent,
-        original_amount_cents: form.pricing_mode === 'framework_open' ? 0 : yuanStrToCents(amountYuanInput),
+        original_amount_cents: computeSignedOriginalAmountCents(),
         subject_matter: form.subject_matter,
         sign_date: form.sign_date || null,
         effective_date: form.effective_date || null,
@@ -863,6 +996,27 @@ export const ArchivePage: React.FC<ArchivePageProps> = ({
             </div>
           </div>
 
+          {step3DraftRestored && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs text-indigo-800">
+              <span>📝 已自动恢复上次切页前编辑的归档核对草稿，可继续修改并正式入账</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setStep3DraftRestored(false)
+                  setForm(null)
+                  try {
+                    window.sessionStorage.removeItem(ARCHIVE_STEP3_DRAFT_KEY)
+                  } catch {
+                    // ignore
+                  }
+                }}
+                className="font-semibold text-indigo-700 hover:underline"
+              >
+                清除草稿并返回 Step 2
+              </button>
+            </div>
+          )}
+
           {!form.llm_used && form.llm_notice && (
             <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs text-amber-800">
               ⚠️ {form.llm_notice}
@@ -874,7 +1028,19 @@ export const ArchivePage: React.FC<ArchivePageProps> = ({
               <label className="mb-1 block text-xs font-semibold text-slate-600">合同性质 *</label>
               <select
                 value={form.contract_category}
-                onChange={(e) => setForm({ ...form, contract_category: e.target.value as 'main' | 'supplement' })}
+                onChange={(e) => {
+                  const nextCat = e.target.value as 'main' | 'supplement'
+                  setForm({ ...form, contract_category: nextCat })
+                  if (nextCat === 'supplement') {
+                    const cur = yuanStrToCents(amountYuanInput)
+                    if (cur < 0) {
+                      setSupplementDirection('decrease')
+                      setAmountYuanInput(centsToYuanStr(Math.abs(cur)))
+                    } else if (!supplementDirection) {
+                      setSupplementDirection('increase')
+                    }
+                  }
+                }}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
               >
                 <option value="main">主合同（独立合同）</option>
@@ -963,14 +1129,102 @@ export const ArchivePage: React.FC<ArchivePageProps> = ({
 
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-600">
-                {form.contract_category === 'supplement' ? '补充协议变更金额（元，正增负减）' : '合同含税总金额（元）'}
+                {form.contract_category === 'supplement' ? '补充协议变更方向与绝对金额（元）' : '合同含税总金额（元）'}
               </label>
-              <input
-                disabled={form.pricing_mode === 'framework_open'}
-                value={form.pricing_mode === 'framework_open' ? '0.00' : amountYuanInput}
-                onChange={(e) => setAmountYuanInput(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs disabled:bg-slate-100"
-              />
+              {form.contract_category === 'supplement' && form.pricing_mode !== 'framework_open' ? (
+                <div className="space-y-1.5">
+                  <div className="flex gap-1.5">
+                    <select
+                      value={supplementDirection}
+                      onChange={(e) => setSupplementDirection(e.target.value as 'increase' | 'decrease' | '')}
+                      className={`w-28 shrink-0 rounded-lg border px-2 py-2 text-xs font-semibold ${
+                        !supplementDirection
+                          ? 'border-rose-400 bg-rose-50 text-rose-700'
+                          : supplementDirection === 'decrease'
+                          ? 'border-amber-400 bg-amber-50 text-amber-800'
+                          : 'border-emerald-400 bg-emerald-50 text-emerald-800'
+                      }`}
+                    >
+                      <option value="">请选择方向*</option>
+                      <option value="increase">调增 (+)</option>
+                      <option value="decrease">调减 (-)</option>
+                    </select>
+                    <input
+                      value={amountYuanInput}
+                      onChange={(e) => {
+                        const raw = e.target.value
+                        if (raw.trim().startsWith('-')) {
+                          setSupplementDirection('decrease')
+                          setAmountYuanInput(raw.trim().slice(1))
+                        } else if (raw.trim().startsWith('+')) {
+                          setSupplementDirection('increase')
+                          setAmountYuanInput(raw.trim().slice(1))
+                        } else {
+                          setAmountYuanInput(raw)
+                        }
+                      }}
+                      placeholder="输入正数金额，如 20000.00"
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
+                    />
+                  </div>
+                  {form.amount_direction_conflict && !supplementDirection && (
+                    <div className="rounded border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] font-medium text-rose-700">
+                      ⚠️ {form.amount_direction_conflict_reason || '检测到增减方向语义矛盾，请手动选择「调增 (+)」或「调减 (-)」'}
+                    </div>
+                  )}
+                  {(() => {
+                    const parentOpt = form.main_contract_options.find((m) => m.id === form.parent_contract_id)
+                    if (!parentOpt) return null
+                    const deltaCents = supplementDirection ? computeSignedOriginalAmountCents() : null
+                    const afterCents = deltaCents !== null ? parentOpt.effective_amount_cents + deltaCents : null
+                    return (
+                      <div className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-[11px] text-slate-600 space-y-0.5">
+                        <div className="flex justify-between">
+                          <span>变更前主合同总额：</span>
+                          <span className="font-mono font-semibold text-slate-800">
+                            {formatCents(parentOpt.effective_amount_cents)}
+                          </span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span>本次变更额：</span>
+                          <span
+                            className={`font-mono font-bold ${
+                              deltaCents === null
+                                ? 'text-rose-600'
+                                : deltaCents < 0
+                                ? 'text-amber-700'
+                                : 'text-emerald-700'
+                            }`}
+                          >
+                            {deltaCents === null
+                              ? '待选择方向'
+                              : `${deltaCents > 0 ? '+' : deltaCents < 0 ? '-' : ''}${formatCents(Math.abs(deltaCents))}`}
+                          </span>
+                        </div>
+                        {afterCents !== null && (
+                          <div className="flex justify-between border-t border-slate-200 pt-0.5">
+                            <span>变更后预计生效总额：</span>
+                            <span
+                              className={`font-mono font-bold ${
+                                afterCents < 0 ? 'text-rose-600' : 'text-indigo-700'
+                              }`}
+                            >
+                              {afterCents < 0 ? `-${formatCents(Math.abs(afterCents))}` : formatCents(afterCents)}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })()}
+                </div>
+              ) : (
+                <input
+                  disabled={form.pricing_mode === 'framework_open'}
+                  value={form.pricing_mode === 'framework_open' ? '0.00' : amountYuanInput}
+                  onChange={(e) => setAmountYuanInput(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs disabled:bg-slate-100"
+                />
+              )}
             </div>
 
             <div className="md:col-span-2">
@@ -1041,6 +1295,7 @@ export const ArchivePage: React.FC<ArchivePageProps> = ({
                     <th className="px-2.5 py-2 text-left">角色</th>
                     <th className="px-2.5 py-2 text-left">单位全称 *</th>
                     <th className="px-2.5 py-2 text-left">我方</th>
+                    <th className="px-2.5 py-2 text-left">指定结算方</th>
                     <th className="px-2.5 py-2 text-left">约定开户行</th>
                     <th className="px-2.5 py-2 text-left">约定银行账号</th>
                     <th className="px-2.5 py-2"></th>
@@ -1068,8 +1323,23 @@ export const ArchivePage: React.FC<ArchivePageProps> = ({
                         <input
                           type="checkbox"
                           checked={p.is_our_entity}
-                          onChange={(e) => updateParty(idx, { is_our_entity: e.target.checked })}
+                          onChange={(e) =>
+                            updateParty(idx, {
+                              is_our_entity: e.target.checked,
+                              is_designated_payee: e.target.checked ? false : p.is_designated_payee,
+                            })
+                          }
                           className="accent-indigo-600"
+                        />
+                      </td>
+                      <td className="p-2 text-center w-20">
+                        <input
+                          type="checkbox"
+                          disabled={p.is_our_entity}
+                          checked={p.is_designated_payee}
+                          onChange={(e) => updateParty(idx, { is_designated_payee: e.target.checked })}
+                          title="多方合同时勾选实际收款/付款结算主体（仅担保方请勿勾选）"
+                          className="accent-emerald-600 disabled:opacity-30"
                         />
                       </td>
                       <td className="p-2">

@@ -34,7 +34,7 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="契盾 · 本地智能合同管理系统",
-    version="0.1.0",
+    version="1.4.0",
     lifespan=lifespan,
 )
 

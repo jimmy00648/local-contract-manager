@@ -71,7 +71,8 @@ local-contract-manager/
 ├── LICENSE                 # 个人非商用源码开放许可协议（严禁商用）
 ├── AGENT_DEPLOY.md         # AI 智能体一键部署标准执行手册
 ├── SECURITY.md             # 本地数据隐私与安全架构说明
-├── scripts/bootstrap.py    # 跨平台一键初始化、构建、测试与自检脚本
+├── scripts/bootstrap.py      # 跨平台一键初始化、构建、测试与自检脚本
+├── scripts/verify_release.py # 发布前全量自动化验收门禁（pytest + Vitest + 构建）
 ├── start.sh / start.bat    # macOS/Linux 与 Windows 一键启动脚本
 ├── backend/                # FastAPI 后端、SQLite Schema、Prompt 模板、红线规则与测试
 ├── frontend/               # React 18 + TypeScript + Vite + Tailwind 前端

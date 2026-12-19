@@ -141,6 +141,9 @@ class ArchiveScheduleInput(BaseModel):
     milestone_name: str = Field(min_length=1, max_length=120)
     ratio_percent: float | None = None
     planned_amount_cents: int = 0
+    executed_amount_cents: int = 0
+    remaining_amount_cents: int | None = None
+    status: str = "unpaid"
     due_date: str | None = None
     trigger_condition: str = ""
 
@@ -173,6 +176,9 @@ class ArchiveExtractFormResponse(BaseModel):
     currency: str = "CNY"
     tax_rate_percent: float | None = None
     original_amount_cents: int = 0
+    amount_change_direction: Literal["increase", "decrease", "conflict", "none"] | None = None
+    amount_direction_conflict: bool = False
+    amount_direction_conflict_reason: str = ""
     subject_matter: str = ""
     sign_date: str | None = None
     effective_date: str | None = None
@@ -240,3 +246,4 @@ class ArchivedContractDetail(ArchivedContractSummary):
     schedules: list[ArchiveScheduleInput]
     supplements: list[ArchivedContractSummary] = Field(default_factory=list)
     diff_report: SmartDiffReportOut | None = None
+    unallocated_receipt_cents: int = 0

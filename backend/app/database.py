@@ -140,6 +140,11 @@ def init_db() -> None:
     with db_session() as conn:
         conn.executescript(ddl)
 
+        # 兼容已有旧数据库：幂等补充 contract_versions.review_meta_json 字段
+        ver_cols = {row["name"] for row in conn.execute("PRAGMA table_info(contract_versions)").fetchall()}
+        if "review_meta_json" not in ver_cols:
+            conn.execute("ALTER TABLE contract_versions ADD COLUMN review_meta_json TEXT NOT NULL DEFAULT '{}'")
+
         # 初始化默认配置项（若尚不存在）
         builtin_rules = load_builtin_redlines()
         default_enabled_ids = [

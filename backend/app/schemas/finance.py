@@ -45,6 +45,13 @@ class PaymentGuardrailCheckRequest(BaseModel):
     apply_date: str = ""
 
 
+class PaymentGuardrailCheckItem(BaseModel):
+    key: Literal["contract_limit", "schedule_limit", "payee_account", "duplicate_check"]
+    label: str
+    status: Literal["passed", "pending_input", "skipped", "alert"]
+    summary: str
+
+
 class PaymentGuardrailResult(BaseModel):
     contract_id: int
     contract_title: str
@@ -63,6 +70,10 @@ class PaymentGuardrailResult(BaseModel):
     is_account_mismatch: bool
     is_suspected_duplicate: bool
     alerts: list[PaymentGuardrailAlert] = Field(default_factory=list)
+    checks: list[PaymentGuardrailCheckItem] = Field(default_factory=list)
+    passed_check_count: int = 0
+    pending_check_count: int = 0
+    total_check_count: int = 4
 
 
 class PaymentCandidateContract(BaseModel):
@@ -76,6 +87,8 @@ class PaymentCandidateContract(BaseModel):
     payee_name: str
     bank_account: str
     score: float
+    confidence: Literal["high", "medium", "low"] = "low"
+    match_reasons: list[str] = Field(default_factory=list)
 
 
 class PaymentScanResponse(BaseModel):
@@ -97,6 +110,8 @@ class PaymentScanResponse(BaseModel):
 
     matched_contract_id: int | None = None
     matched_schedule_id: int | None = None
+    match_confidence: Literal["high", "medium", "low", "none"] = "none"
+    match_status_message: str = ""
     candidates: list[PaymentCandidateContract] = Field(default_factory=list)
     guardrail: PaymentGuardrailResult | None = None
 
@@ -192,6 +207,7 @@ class ContractLedgerRow(BaseModel):
     supplement_count: int
     executed_cents: int  # 付款合同=已实付；收款合同=已实收
     inflight_cents: int  # 付款在途待打款
+    unallocated_receipt_cents: int = 0  # 收款合同中未绑定具体节点的回款金额
     remaining_cents: int | None  # 框架合同为 None
     progress_percent: int
     effective_date: str | None
@@ -223,7 +239,7 @@ class CashflowLedgerRow(BaseModel):
 class CounterpartyLedgerRow(BaseModel):
     counterparty_id: int
     name: str
-    roles: list[Literal["vendor", "customer"]]
+    roles: list[Literal["vendor", "customer", "participant"]]
     contract_count: int
     payable_total_cents: int
     paid_cents: int
@@ -233,6 +249,8 @@ class CounterpartyLedgerRow(BaseModel):
     receivable_remaining_cents: int
     alert_count: int
     default_bank_account: str = ""
+    needs_allocation_review: bool = False
+    allocation_note: str = ""
 
 
 class DashboardAlertItem(BaseModel):
@@ -240,6 +258,8 @@ class DashboardAlertItem(BaseModel):
     badge_label: str
     severity: Literal["rose", "amber", "emerald", "indigo"]
     contract_id: int
+    schedule_id: int | None = None
+    direction: str = ""
     contract_title: str
     counterparty_name: str
     due_date: str
@@ -255,6 +275,7 @@ class DashboardSummaryResponse(BaseModel):
     inflight_payable_cents: int
     receivable_remaining_cents: int
     received_total_cents: int
+    unallocated_receipt_total_cents: int = 0
     pending_review_count: int
     approved_pre_seal_count: int
 

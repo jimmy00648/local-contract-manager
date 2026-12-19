@@ -26,7 +26,9 @@ from app.schemas.review import (
     ClauseItem,
     ContractReviewLlmOutput,
     PossibleParentReview,
+    ReviewBatchFailure,
     ReviewDetailResponse,
+    ReviewExecutionMeta,
     ReviewQueueItem,
     ReviewRiskOut,
     ReviewVersionSummary,
@@ -138,12 +140,69 @@ def _guess_title_from_doc(parsed: ParsedDocument, title_hint: str | None) -> str
     return Path(parsed.filename).stem
 
 
+def _chunk_clauses_for_llm(
+    clauses: list[dict[str, str]],
+    *,
+    max_clauses: int = 25,
+    max_chars: int = 8000,
+) -> list[list[dict[str, str]]]:
+    """按条款数量与字符预算动态分批，确保长合同（>40条）全部条款都能送入大模型审查而非静默截断。"""
+    if not clauses:
+        return []
+    batches: list[list[dict[str, str]]] = []
+    cur_batch: list[dict[str, str]] = []
+    cur_chars = 0
+    for cl in clauses:
+        cl_len = len(cl.get("text", "")) + len(cl.get("ref", ""))
+        if cur_batch and (len(cur_batch) >= max_clauses or cur_chars + cl_len > max_chars):
+            batches.append(cur_batch)
+            cur_batch = []
+            cur_chars = 0
+        cur_batch.append(cl)
+        cur_chars += cl_len
+    if cur_batch:
+        batches.append(cur_batch)
+    return batches
+
+
+def _format_clause_batch_range(batch: list[dict[str, str]]) -> str:
+    if not batch:
+        return ""
+    first_id = batch[0].get("clause_id", "")
+    last_id = batch[-1].get("clause_id", "")
+    first_ref = (batch[0].get("ref", "") or "")[:16]
+    last_ref = (batch[-1].get("ref", "") or "")[:16]
+    if len(batch) == 1:
+        return f"{first_id}（{first_ref}）" if first_ref else first_id
+    return f"{first_id}–{last_id}（{first_ref} 至 {last_ref}）"
+
+
+def _is_llm_unconfigured_error(exc: Exception) -> bool:
+    msg = str(exc).lower()
+    return any(k in msg for k in ("api key", "未配置", "尚未配置", "base_url", "未就绪"))
+
+
+def _dedup_llm_risks(risks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    seen: set[tuple[str, str]] = set()
+    out: list[dict[str, Any]] = []
+    for rk in risks:
+        key = (
+            str(rk.get("clause_id", "")).strip(),
+            re.sub(r"\s+", "", str(rk.get("risk_desc", "")))[:36],
+        )
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(rk)
+    return out
+
+
 def _build_review_detail(
     conn: sqlite3.Connection,
     contract_id: int,
     *,
-    llm_used: bool = True,
-    llm_notice: str = "",
+    llm_used: bool | None = None,
+    llm_notice: str | None = None,
     possible_parents: list[PossibleParentReview] | None = None,
 ) -> ReviewDetailResponse:
     c = conn.execute(
@@ -267,6 +326,47 @@ def _build_review_detail(
         can_approve = True
         block_reason = ""
 
+    # 从持久化元数据恢复规则扫描与 AI 审阅覆盖率/执行状态（避免页面刷新或异步跳转后丢失）
+    stored_meta_raw = latest_ver["review_meta_json"] if "review_meta_json" in latest_ver.keys() else "{}"
+    try:
+        stored_meta = json.loads(stored_meta_raw or "{}")
+    except Exception:
+        stored_meta = {}
+
+    rule_risk_cnt = sum(1 for r in risks if r.source == "rule_engine")
+    llm_risk_cnt = sum(1 for r in risks if r.source == "llm")
+    if isinstance(stored_meta, dict) and stored_meta.get("llm_status"):
+        review_meta = ReviewExecutionMeta(
+            rule_engine_done=bool(stored_meta.get("rule_engine_done", True)),
+            rule_hit_count=int(stored_meta.get("rule_hit_count", rule_risk_cnt)),
+            llm_status=stored_meta["llm_status"],
+            total_clauses=int(stored_meta.get("total_clauses", len(clauses))),
+            llm_covered_clauses=int(stored_meta.get("llm_covered_clauses", 0)),
+            llm_batch_count=int(stored_meta.get("llm_batch_count", 0)),
+            llm_failed_batches=[
+                ReviewBatchFailure(**fb) for fb in stored_meta.get("llm_failed_batches", []) if isinstance(fb, dict)
+            ],
+            llm_notice=str(stored_meta.get("llm_notice", "")),
+        )
+        eff_llm_used = review_meta.llm_status == "completed" if llm_used is None else llm_used
+        eff_llm_notice = review_meta.llm_notice if llm_notice is None else llm_notice
+    else:
+        # 兼容旧库未记录 review_meta_json 的历史版本
+        fallback_used = (llm_risk_cnt > 0) if llm_used is None else llm_used
+        fallback_notice = "" if llm_notice is None else llm_notice
+        review_meta = ReviewExecutionMeta(
+            rule_engine_done=True,
+            rule_hit_count=rule_risk_cnt,
+            llm_status="completed" if fallback_used else "skipped",
+            total_clauses=len(clauses),
+            llm_covered_clauses=len(clauses) if fallback_used else 0,
+            llm_batch_count=1 if fallback_used and clauses else 0,
+            llm_failed_batches=[],
+            llm_notice=fallback_notice,
+        )
+        eff_llm_used = fallback_used
+        eff_llm_notice = fallback_notice
+
     return ReviewDetailResponse(
         contract_id=c["id"],
         title=c["title"],
@@ -283,8 +383,9 @@ def _build_review_detail(
         latest_diff=latest_diff,
         can_approve=can_approve,
         approve_block_reason=block_reason,
-        llm_used=llm_used,
-        llm_notice=llm_notice,
+        llm_used=eff_llm_used,
+        llm_notice=eff_llm_notice,
+        review_meta=review_meta,
         possible_parent_reviews=possible_parents or [],
     )
 
@@ -400,39 +501,101 @@ async def upload_new_review(
         enabled_rule_ids=enabled_rule_ids,
     )
 
-    # 2. 调用大模型执行深度语义审查（如未配置 API Key 或网络异常，则降级为仅规则引擎并提示）
-    if progress_cb:
-        progress_cb(68, "正在调用大模型进行条款风险深度审查（耗时视模型速度而定）...")
+    # 2. 按条款分批调用大模型执行深度语义审查（长合同绝不截断；记录精确覆盖率与未完成段落）
+    batches = _chunk_clauses_for_llm(parsed.clauses)
+    total_clauses = len(parsed.clauses)
     llm_risks: list[dict[str, Any]] = []
-    llm_used = True
-    llm_notice = ""
-    try:
-        clauses_payload = json.dumps(parsed.clauses[:40], ensure_ascii=False)
-        user_prompt = llm_gateway.render_prompt(
-            "pre_seal_review",
-            {
-                "our_entity_name": resolved_ent_name,
-                "stance": _DIRECTION_STANCE.get(direction, _DIRECTION_STANCE["payable"]),
-                "company_preferences": custom_prefs,
-                "clauses_json": clauses_payload,
-            },
-        )
-        llm_out = await llm_gateway.invoke_structured(
-            schema_cls=ContractReviewLlmOutput,
-            system_prompt="你是专业中国商事合同审查顾问，请严格按要求返回 JSON。",
-            user_prompt=user_prompt,
-        )
-        if llm_out.inferred_title and not title_hint:
-            title = llm_out.inferred_title.strip()[:120]
-        if llm_out.inferred_direction and not direction_hint:
-            direction = llm_out.inferred_direction
-        if llm_out.inferred_counterparty:
-            inferred_counterparty = llm_out.inferred_counterparty.strip()[:120]
-        for rk in llm_out.risks:
-            llm_risks.append(rk.model_dump())
-    except Exception as exc:
+    llm_covered = 0
+    failed_batches: list[ReviewBatchFailure] = []
+    first_error_msg = ""
+
+    for b_idx, batch in enumerate(batches, 1):
+        if progress_cb:
+            pct = 62 + int(28 * ((b_idx - 1) / max(len(batches), 1)))
+            progress_cb(
+                pct,
+                f"正在调用大模型深度审查条款（第 {b_idx}/{len(batches)} 批，共 {total_clauses} 条）...",
+            )
+        try:
+            clauses_payload = json.dumps(batch, ensure_ascii=False)
+            user_prompt = llm_gateway.render_prompt(
+                "pre_seal_review",
+                {
+                    "our_entity_name": resolved_ent_name,
+                    "stance": _DIRECTION_STANCE.get(direction, _DIRECTION_STANCE["payable"]),
+                    "company_preferences": custom_prefs,
+                    "clauses_json": clauses_payload,
+                },
+            )
+            llm_out = await llm_gateway.invoke_structured(
+                schema_cls=ContractReviewLlmOutput,
+                system_prompt="你是专业中国商事合同审查顾问，请严格按要求返回 JSON。",
+                user_prompt=user_prompt,
+            )
+            if b_idx == 1:
+                if llm_out.inferred_title and not title_hint:
+                    title = llm_out.inferred_title.strip()[:120]
+                if llm_out.inferred_direction and not direction_hint:
+                    direction = llm_out.inferred_direction
+                if llm_out.inferred_counterparty:
+                    inferred_counterparty = llm_out.inferred_counterparty.strip()[:120]
+            for rk in llm_out.risks:
+                llm_risks.append(rk.model_dump())
+            llm_covered += len(batch)
+        except Exception as exc:
+            if not first_error_msg:
+                first_error_msg = str(exc)
+            failed_batches.append(
+                ReviewBatchFailure(
+                    batch_index=b_idx,
+                    clause_range=_format_clause_batch_range(batch),
+                    error=str(exc)[:180],
+                )
+            )
+            # 若大模型未配置，直接终止剩余批次，避免重复无效等待
+            if b_idx == 1 and _is_llm_unconfigured_error(exc):
+                for rem_idx, rem_batch in enumerate(batches[1:], 2):
+                    failed_batches.append(
+                        ReviewBatchFailure(
+                            batch_index=rem_idx,
+                            clause_range=_format_clause_batch_range(rem_batch),
+                            error=str(exc)[:180],
+                        )
+                    )
+                break
+
+    llm_risks = _dedup_llm_risks(llm_risks)
+
+    if total_clauses == 0:
+        llm_status = "skipped"
         llm_used = False
-        llm_notice = f"大模型未就绪，本次仅使用本地红线规则引擎完成基础审查（原因：{exc}）"
+        llm_notice = "未提取到可审查的合同条款，请确认文档是否为空白或纯图片。"
+    elif not failed_batches and llm_covered == total_clauses:
+        llm_status = "completed"
+        llm_used = True
+        llm_notice = ""
+    elif llm_covered > 0:
+        llm_status = "partial"
+        llm_used = False
+        missed = "、".join(fb.clause_range for fb in failed_batches)
+        llm_notice = (
+            f"AI 仅完成 {llm_covered}/{total_clauses} 条条款审查，以下段落未完成：{missed}（请人工重点复核或重试）。"
+        )
+    else:
+        llm_status = "failed"
+        llm_used = False
+        llm_notice = f"大模型未就绪，本次仅使用本地红线规则引擎完成基础审查（原因：{first_error_msg}）"
+
+    review_meta = ReviewExecutionMeta(
+        rule_engine_done=True,
+        rule_hit_count=len(rule_hits),
+        llm_status=llm_status,  # type: ignore[arg-type]
+        total_clauses=total_clauses,
+        llm_covered_clauses=llm_covered,
+        llm_batch_count=len(batches),
+        llm_failed_batches=failed_batches,
+        llm_notice=llm_notice,
+    )
 
     # 3. 写入数据库（单事务）
     with db_session() as conn:
@@ -466,8 +629,8 @@ async def upload_new_review(
             INSERT INTO contract_versions (
                 contract_id, version_no, stage, original_filename, file_path, file_ext,
                 file_size_bytes, file_sha256, parser_engine, page_count, seal_detected,
-                raw_text, normalized_text, clauses_json, text_simhash
-            ) VALUES (?, 1, 'pre_seal', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                raw_text, normalized_text, clauses_json, review_meta_json, text_simhash
+            ) VALUES (?, 1, 'pre_seal', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 contract_id,
@@ -482,6 +645,7 @@ async def upload_new_review(
                 parsed.raw_text,
                 parsed.normalized_text,
                 json.dumps(parsed.clauses, ensure_ascii=False),
+                json.dumps(review_meta.model_dump(), ensure_ascii=False),
                 parsed.text_simhash,
             ),
         )
@@ -673,53 +837,136 @@ async def upload_revision(
         direction=c["direction"],
         enabled_rule_ids=enabled_rule_ids,
     )
-    new_rule_codes_still_violated = {h.rule_code for h in new_rule_hits}
+    new_hits_by_code: dict[str, list[Any]] = {}
+    for h in new_rule_hits:
+        new_hits_by_code.setdefault(h.rule_code, []).append(h)
+    new_rule_codes_still_violated = set(new_hits_by_code.keys())
+
+    def _norm_excerpt(s: str) -> str:
+        return re.sub(r"[\s，。；：！？（）【】“”‘’,.;:!?()\[\]\"'\-—–]", "", s or "").lower()
+
+    prev_full_norm = _norm_excerpt(prev_ver["normalized_text"] or "")
+    new_full_norm = _norm_excerpt(parsed.normalized_text or "")
 
     modify_risks = [dict(r) for r in prev_risks if r["user_action"] == "modify"]
+    # 若上版已解决的非规则风险所在条款在新版本中被改动，也纳入大模型复核（防止改回旧高危条款）
+    recheck_candidates = list(modify_risks)
+    for pr in prev_risks:
+        if pr["user_action"] == "resolved" and pr["source"] != "rule_engine":
+            if pr["clause_id"] in changed_clause_ids or pr["clause_ref"] in changed_refs:
+                recheck_candidates.append(dict(pr))
+
     llm_recheck_map: dict[int, tuple[bool, str]] = {}
     llm_new_risks: list[dict[str, Any]] = []
-    llm_used = True
-    llm_notice = ""
+    rev_batches = _chunk_clauses_for_llm(parsed.clauses)
+    total_clauses = len(parsed.clauses)
+    rev_covered = 0
+    rev_failed: list[ReviewBatchFailure] = []
+    rev_first_err = ""
 
-    if modify_risks:
-        if progress_cb:
-            progress_cb(70, "正在调用大模型复核上轮待修改风险项是否改到位...")
-        try:
-            changed_diffs = [it for it in diff_result["items"] if it["status"] != "equal"]
-            user_prompt = llm_gateway.render_prompt(
-                "revision_recheck",
-                {
-                    "our_entity_name": c["our_entity_name"],
-                    "stance": _DIRECTION_STANCE.get(c["direction"], _DIRECTION_STANCE["payable"]),
-                    "company_preferences": custom_prefs,
-                    "modify_risks_json": json.dumps(
-                        [
-                            {
-                                "risk_id": r["id"],
-                                "clause_id": r["clause_id"],
-                                "clause_ref": r["clause_ref"],
-                                "risk_desc": r["risk_desc"],
-                                "suggestion": r["suggestion"],
-                            }
-                            for r in modify_risks
-                        ],
-                        ensure_ascii=False,
-                    ),
-                    "diff_summary_json": json.dumps(changed_diffs[:25], ensure_ascii=False),
-                    "new_clauses_json": json.dumps(parsed.clauses[:40], ensure_ascii=False),
-                },
+    if recheck_candidates or diff_result["changed_clause_count"] > 0:
+        changed_diffs = [it for it in diff_result["items"] if it["status"] != "equal"]
+        for b_idx, batch in enumerate(rev_batches, 1):
+            if progress_cb:
+                pct = 65 + int(25 * ((b_idx - 1) / max(len(rev_batches), 1)))
+                progress_cb(
+                    pct,
+                    f"正在调用大模型复核修订条款及风险是否反弹（第 {b_idx}/{len(rev_batches)} 批）...",
+                )
+            batch_ids = {cl["clause_id"] for cl in batch}
+            batch_risks = (
+                recheck_candidates
+                if b_idx == 1
+                else [r for r in recheck_candidates if r.get("clause_id") in batch_ids]
             )
-            recheck_out = await llm_gateway.invoke_structured(
-                schema_cls=RevisionRecheckLlmOutput,
-                system_prompt="你是严谨的中国商事合同修订复核专家，请严格输出 JSON。",
-                user_prompt=user_prompt,
-            )
-            for item in recheck_out.recheck_results:
-                llm_recheck_map[item.risk_id] = (item.is_resolved, item.recheck_comment)
-            llm_new_risks = [rk.model_dump() for rk in recheck_out.new_risks]
-        except Exception as exc:
+            batch_diffs = [d for d in changed_diffs if d["clause_id"] in batch_ids] if len(rev_batches) > 1 else changed_diffs
+            if b_idx > 1 and not batch_risks and not batch_diffs:
+                # 后续批次中无变更条款也无关联待复核风险 -> 直接计入已覆盖
+                rev_covered += len(batch)
+                continue
+            try:
+                user_prompt = llm_gateway.render_prompt(
+                    "revision_recheck",
+                    {
+                        "our_entity_name": c["our_entity_name"],
+                        "stance": _DIRECTION_STANCE.get(c["direction"], _DIRECTION_STANCE["payable"]),
+                        "company_preferences": custom_prefs,
+                        "modify_risks_json": json.dumps(
+                            [
+                                {
+                                    "risk_id": r["id"],
+                                    "clause_id": r["clause_id"],
+                                    "clause_ref": r["clause_ref"],
+                                    "risk_desc": r["risk_desc"],
+                                    "suggestion": r["suggestion"],
+                                }
+                                for r in batch_risks
+                            ],
+                            ensure_ascii=False,
+                        ),
+                        "diff_summary_json": json.dumps((batch_diffs or changed_diffs)[:25], ensure_ascii=False),
+                        "new_clauses_json": json.dumps(batch, ensure_ascii=False),
+                    },
+                )
+                recheck_out = await llm_gateway.invoke_structured(
+                    schema_cls=RevisionRecheckLlmOutput,
+                    system_prompt="你是严谨的中国商事合同修订复核专家，请严格输出 JSON。",
+                    user_prompt=user_prompt,
+                )
+                for item in recheck_out.recheck_results:
+                    llm_recheck_map[item.risk_id] = (item.is_resolved, item.recheck_comment)
+                llm_new_risks.extend(rk.model_dump() for rk in recheck_out.new_risks)
+                rev_covered += len(batch)
+            except Exception as exc:
+                if not rev_first_err:
+                    rev_first_err = str(exc)
+                rev_failed.append(
+                    ReviewBatchFailure(
+                        batch_index=b_idx,
+                        clause_range=_format_clause_batch_range(batch),
+                        error=str(exc)[:180],
+                    )
+                )
+                if b_idx == 1 and _is_llm_unconfigured_error(exc):
+                    for rem_idx, rem_batch in enumerate(rev_batches[1:], 2):
+                        rev_failed.append(
+                            ReviewBatchFailure(
+                                batch_index=rem_idx,
+                                clause_range=_format_clause_batch_range(rem_batch),
+                                error=str(exc)[:180],
+                            )
+                        )
+                    break
+
+        llm_new_risks = _dedup_llm_risks(llm_new_risks)
+        if not rev_failed and rev_covered == total_clauses:
+            llm_status = "completed"
+            llm_used = True
+            llm_notice = ""
+        elif rev_covered > 0:
+            llm_status = "partial"
             llm_used = False
-            llm_notice = f"大模型复核未就绪，已使用确定性条款比对与红线规则自动复核（原因：{exc}）"
+            missed = "、".join(fb.clause_range for fb in rev_failed)
+            llm_notice = f"大模型修订复核仅完成 {rev_covered}/{total_clauses} 条条款，未完成段落：{missed}。"
+        else:
+            llm_status = "failed"
+            llm_used = False
+            llm_notice = f"大模型复核未就绪，已使用确定性条款比对与红线规则自动复核（原因：{rev_first_err}）"
+    else:
+        llm_status = "skipped"
+        llm_used = False
+        llm_notice = "本次修订版与上一版本无条款差异且无待复核项，已跳过大模型重复审查。"
+
+    rev_meta = ReviewExecutionMeta(
+        rule_engine_done=True,
+        rule_hit_count=len(new_rule_hits),
+        llm_status=llm_status,  # type: ignore[arg-type]
+        total_clauses=total_clauses,
+        llm_covered_clauses=rev_covered,
+        llm_batch_count=len(rev_batches),
+        llm_failed_batches=rev_failed,
+        llm_notice=llm_notice,
+    )
 
     with db_session() as conn:
         new_version_no = int(prev_ver["version_no"]) + 1
@@ -728,8 +975,8 @@ async def upload_revision(
             INSERT INTO contract_versions (
                 contract_id, version_no, stage, original_filename, file_path, file_ext,
                 file_size_bytes, file_sha256, parser_engine, page_count, seal_detected,
-                raw_text, normalized_text, clauses_json, text_simhash
-            ) VALUES (?, ?, 'pre_seal', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                raw_text, normalized_text, clauses_json, review_meta_json, text_simhash
+            ) VALUES (?, ?, 'pre_seal', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 contract_id,
@@ -745,6 +992,7 @@ async def upload_revision(
                 parsed.raw_text,
                 parsed.normalized_text,
                 json.dumps(parsed.clauses, ensure_ascii=False),
+                json.dumps(rev_meta.model_dump(), ensure_ascii=False),
                 parsed.text_simhash,
             ),
         )
@@ -769,36 +1017,136 @@ async def upload_revision(
             ),
         )
 
-        # 结转并复核上轮风险项
-        existing_rule_codes_inserted: set[str] = set()
+        # 结转并按当前版本真实命中与证据重新复核上轮风险项（原版本历史处置记录保留在原 version_id）
+        handled_rule_hit_indices: set[int] = set()
+        reappeared_rule_codes: set[str] = set()
+        hit_index_by_code: dict[str, list[int]] = {}
+        for idx_h, h in enumerate(new_rule_hits):
+            hit_index_by_code.setdefault(h.rule_code, []).append(idx_h)
+
         for pr in prev_risks:
             old_action = pr["user_action"]
             new_action = old_action
             resolved_by = pr["resolved_by_version_id"]
+            clause_id = pr["clause_id"]
+            clause_ref = pr["clause_ref"]
+            original_excerpt = pr["original_excerpt"]
             risk_desc = pr["risk_desc"]
+            suggestion = pr["suggestion"]
+            ignore_reason = pr["ignore_reason"]
 
-            if old_action == "ignore":
-                new_action = "ignore"
-            elif old_action == "resolved":
-                new_action = "resolved"
-            elif old_action == "modify":
-                if pr["id"] in llm_recheck_map:
-                    is_res, comment = llm_recheck_map[pr["id"]]
-                    if is_res:
+            is_rule_risk = pr["source"] == "rule_engine" and bool(pr["rule_code"])
+            code_hits = hit_index_by_code.get(pr["rule_code"], []) if is_rule_risk else []
+
+            if is_rule_risk:
+                if old_action == "resolved":
+                    if code_hits:
+                        # 此前已解决的红线规则在本版本重新触发 -> 不沿用 resolved，交由新命中列表重新生成 pending
+                        reappeared_rule_codes.add(pr["rule_code"])
+                        continue
+                    new_action = "resolved"
+                elif old_action == "ignore":
+                    if not code_hits:
+                        new_action = "ignore"
+                    else:
+                        # 仅当本版命中摘录与原忽略条款一致时保留忽略；若条款被改写为新违规证据则重新待处置
+                        prev_ex_norm = _norm_excerpt(pr["original_excerpt"])
+                        same_idx = next(
+                            (
+                                idx_h
+                                for idx_h in code_hits
+                                if idx_h not in handled_rule_hit_indices
+                                and _norm_excerpt(new_rule_hits[idx_h].original_excerpt) == prev_ex_norm
+                            ),
+                            None,
+                        )
+                        if same_idx is not None:
+                            handled_rule_hit_indices.add(same_idx)
+                            hit_obj = new_rule_hits[same_idx]
+                            clause_id = hit_obj.clause_id
+                            clause_ref = hit_obj.clause_ref
+                            original_excerpt = hit_obj.original_excerpt
+                            new_action = "ignore"
+                        else:
+                            # 原忽略条款对应风险被改写成新内容 -> 交由新命中作为 pending 重新审核
+                            continue
+                elif old_action == "modify":
+                    if code_hits:
+                        # 确定性红线仍然命中：即使大模型误判已解决，也必须硬拦截为 pending 并刷新本版证据
+                        hit_idx = next((i for i in code_hits if i not in handled_rule_hit_indices), code_hits[0])
+                        handled_rule_hit_indices.add(hit_idx)
+                        hit_obj = new_rule_hits[hit_idx]
+                        clause_id = hit_obj.clause_id
+                        clause_ref = hit_obj.clause_ref
+                        original_excerpt = hit_obj.original_excerpt
+                        suggestion = hit_obj.suggestion
+                        new_action = "pending"
+                        resolved_by = None
+                        if pr["id"] in llm_recheck_map:
+                            _, comment = llm_recheck_map[pr["id"]]
+                            if comment:
+                                risk_desc = f"{hit_obj.risk_desc}（v{new_version_no} 复核未通过：{comment}）"
+                            else:
+                                risk_desc = hit_obj.risk_desc
+                        else:
+                            risk_desc = hit_obj.risk_desc
+                    else:
+                        if pr["id"] in llm_recheck_map:
+                            is_res, comment = llm_recheck_map[pr["id"]]
+                            if is_res:
+                                new_action = "resolved"
+                                resolved_by = new_ver_id
+                            else:
+                                new_action = "pending"
+                                resolved_by = None
+                                if comment:
+                                    risk_desc = f"{pr['risk_desc']}（v{new_version_no} 复核未通过：{comment}）"
+                        else:
+                            new_action = "resolved"
+                            resolved_by = new_ver_id
+                else:
+                    # old_action == "pending"
+                    if code_hits:
+                        hit_idx = next((i for i in code_hits if i not in handled_rule_hit_indices), code_hits[0])
+                        handled_rule_hit_indices.add(hit_idx)
+                        hit_obj = new_rule_hits[hit_idx]
+                        clause_id = hit_obj.clause_id
+                        clause_ref = hit_obj.clause_ref
+                        original_excerpt = hit_obj.original_excerpt
+                        risk_desc = hit_obj.risk_desc
+                        suggestion = hit_obj.suggestion
+                        new_action = "pending"
+                    else:
+                        # 此前待处置的规则风险在新版中已消除 -> 记为已解决
                         new_action = "resolved"
                         resolved_by = new_ver_id
-                    else:
+            else:
+                # 非规则引擎风险（LLM 识别项）
+                if old_action == "ignore":
+                    new_action = "ignore"
+                elif old_action == "resolved":
+                    ex_norm = _norm_excerpt(pr["original_excerpt"])
+                    reappeared_by_text = bool(len(ex_norm) >= 6 and ex_norm not in prev_full_norm and ex_norm in new_full_norm)
+                    reappeared_by_llm = pr["id"] in llm_recheck_map and not llm_recheck_map[pr["id"]][0]
+                    if reappeared_by_text or reappeared_by_llm:
                         new_action = "pending"
-                        if comment:
-                            risk_desc = f"{pr['risk_desc']}（v{new_version_no} 复核未通过：{comment}）"
-                else:
-                    # 确定性兜底复核：若为规则引擎项且新版本不再触发，或对应条款已发生实质改动则判为已修改解决
-                    if pr["source"] == "rule_engine" and pr["rule_code"]:
-                        if pr["rule_code"] not in new_rule_codes_still_violated:
+                        resolved_by = None
+                        comment = llm_recheck_map.get(pr["id"], (False, ""))[1]
+                        suffix = f"：{comment}" if comment else "：原风险条款再次出现"
+                        risk_desc = f"{pr['risk_desc']}（v{new_version_no} 复现{suffix}）"
+                    else:
+                        new_action = "resolved"
+                elif old_action == "modify":
+                    if pr["id"] in llm_recheck_map:
+                        is_res, comment = llm_recheck_map[pr["id"]]
+                        if is_res:
                             new_action = "resolved"
                             resolved_by = new_ver_id
                         else:
                             new_action = "pending"
+                            resolved_by = None
+                            if comment:
+                                risk_desc = f"{pr['risk_desc']}（v{new_version_no} 复核未通过：{comment}）"
                     elif (
                         pr["clause_id"] in changed_clause_ids
                         or pr["clause_ref"] in changed_refs
@@ -808,9 +1156,6 @@ async def upload_revision(
                         resolved_by = new_ver_id
                     else:
                         new_action = "pending"
-
-            if pr["rule_code"]:
-                existing_rule_codes_inserted.add(pr["rule_code"])
 
             conn.execute(
                 """
@@ -824,21 +1169,24 @@ async def upload_revision(
                     pr["source"],
                     pr["rule_code"],
                     pr["severity"],
-                    pr["clause_id"],
-                    pr["clause_ref"],
-                    pr["original_excerpt"],
+                    clause_id,
+                    clause_ref,
+                    original_excerpt,
                     risk_desc,
-                    pr["suggestion"],
+                    suggestion,
                     new_action,
-                    pr["ignore_reason"],
+                    ignore_reason,
                     resolved_by,
                 ),
             )
 
-        # 追加新版本中新触发的红线规则与 LLM 新发现风险
-        for hit in new_rule_hits:
-            if hit.rule_code in existing_rule_codes_inserted:
+        # 追加新版本中新触发（或已解决后复现）的红线规则与 LLM 新发现风险
+        for idx_h, hit in enumerate(new_rule_hits):
+            if idx_h in handled_rule_hit_indices:
                 continue
+            desc = hit.risk_desc
+            if hit.rule_code in reappeared_rule_codes:
+                desc = f"{hit.risk_desc}（v{new_version_no} 复现：此前版本已解决的红线风险再次出现，请重新处置）"
             conn.execute(
                 """
                 INSERT INTO review_risks (
@@ -853,7 +1201,7 @@ async def upload_revision(
                     hit.clause_id,
                     hit.clause_ref,
                     hit.original_excerpt,
-                    hit.risk_desc,
+                    desc,
                     hit.suggestion,
                 ),
             )

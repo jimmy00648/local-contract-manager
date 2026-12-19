@@ -63,6 +63,7 @@ export const ReviewPage: React.FC<ReviewPageProps> = ({
   const [focusedClause, setFocusedClause] = useState<string>('')
   const [viewMode, setViewMode] = useState<'clauses' | 'diff'>('clauses')
   const loadSeqRef = useRef(0)
+  const preferredContractIdRef = useRef<number | null>(null)
 
   // Upload new contract modal state (supports multiple files)
   const [showUpload, setShowUpload] = useState(false)
@@ -87,19 +88,23 @@ export const ReviewPage: React.FC<ReviewPageProps> = ({
       const items = await api.listReviews({ status: statusFilter, our_entity_id: selectedEntityId })
       if (seq !== loadSeqRef.current) return
       setQueue(items)
-      const targetId = keepActiveId !== undefined ? keepActiveId : activeId
+      const targetId =
+        keepActiveId !== undefined ? keepActiveId : preferredContractIdRef.current ?? activeId
       if (targetId && items.some((x) => x.contract_id === targetId)) {
+        preferredContractIdRef.current = targetId
         setActiveId(targetId)
         const d = await api.getReviewDetail(targetId)
         if (seq !== loadSeqRef.current) return
         setDetail(d)
       } else if (items.length > 0) {
+        preferredContractIdRef.current = items[0].contract_id
         setActiveId(items[0].contract_id)
         const d = await api.getReviewDetail(items[0].contract_id)
         if (seq !== loadSeqRef.current) return
         setDetail(d)
         setViewMode(d.latest_diff ? 'diff' : 'clauses')
       } else {
+        preferredContractIdRef.current = null
         setActiveId(null)
         setDetail(null)
       }
@@ -111,7 +116,9 @@ export const ReviewPage: React.FC<ReviewPageProps> = ({
   useEffect(() => {
     const preferred =
       focusContractId ||
-      (openedTask ? Number(openedTask.result_data?.contract_id || openedTask.result_ref_id) || undefined : undefined)
+      (openedTask ? Number(openedTask.result_data?.contract_id || openedTask.result_ref_id) || undefined : undefined) ||
+      preferredContractIdRef.current ||
+      undefined
     loadQueue(preferred)
   }, [statusFilter, selectedEntityId])
 
@@ -122,9 +129,10 @@ export const ReviewPage: React.FC<ReviewPageProps> = ({
     }
   }, [entities])
 
-  // 当从归档页跳转过来确认通过审批时自动定位到对应合同
+  // 当从工作台或归档页跳转过来时自动定位到对应合同（绝不落回最新合同）
   useEffect(() => {
     if (!focusContractId) return
+    preferredContractIdRef.current = focusContractId
     setStatusFilter('ALL')
     setActiveId(focusContractId)
     loadQueue(focusContractId)
@@ -136,6 +144,7 @@ export const ReviewPage: React.FC<ReviewPageProps> = ({
     if (!openedTask) return
     const cid = Number(openedTask.result_data?.contract_id || openedTask.result_ref_id)
     if (cid) {
+      preferredContractIdRef.current = cid
       setStatusFilter('ALL')
       setActiveId(cid)
       loadQueue(cid).then(() => {
@@ -149,6 +158,7 @@ export const ReviewPage: React.FC<ReviewPageProps> = ({
   }, [openedTask])
 
   const selectContract = async (cid: number) => {
+    preferredContractIdRef.current = cid
     setActiveId(cid)
     setIgnoringRiskId(null)
     try {
@@ -211,10 +221,33 @@ export const ReviewPage: React.FC<ReviewPageProps> = ({
     }
   }
 
+  const getEffectiveMeta = (d: ReviewDetail) => {
+    if (d.review_meta) return d.review_meta
+    const ruleHits = d.risks.filter((r) => r.source === 'rule_engine').length
+    const total = d.clauses.length
+    return {
+      rule_engine_done: true,
+      rule_hit_count: ruleHits,
+      llm_status: d.llm_used ? ('completed' as const) : ('failed' as const),
+      total_clauses: total,
+      llm_covered_clauses: d.llm_used ? total : 0,
+      llm_batch_count: d.llm_used ? 1 : 0,
+      llm_failed_batches: [],
+      llm_notice: d.llm_notice || '',
+    }
+  }
+
   const handleApprove = async () => {
     if (!detail) return
+    const meta = getEffectiveMeta(detail)
+    const confirmNote =
+      meta.llm_status === 'completed'
+        ? '人工复核全部风险后确认通过'
+        : meta.llm_status === 'partial'
+        ? `人工复核确认通过（AI 覆盖 ${meta.llm_covered_clauses}/${meta.total_clauses} 条，已人工核对未覆盖条款）`
+        : '人工复核确认通过（大模型未执行，仅依据规则扫描与人工通读放行）'
     try {
-      const updated = await api.approveReview(detail.contract_id, '人工复核全部风险后确认通过')
+      const updated = await api.approveReview(detail.contract_id, confirmNote)
       setDetail(updated)
       await loadQueue(detail.contract_id)
       onNotify(`🎉 《${updated.title}》v${updated.latest_version_no} 已通过审批并锁定为待盖章终稿！`)
@@ -240,9 +273,9 @@ export const ReviewPage: React.FC<ReviewPageProps> = ({
   }
 
   return (
-    <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 h-[calc(100vh-108px)]">
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:h-[calc(100vh-108px)]">
       {/* Left Queue */}
-      <div className="flex flex-col rounded-xl border border-slate-200 bg-white shadow-sm lg:col-span-3 overflow-hidden">
+      <div className="flex flex-col rounded-xl border border-slate-200 bg-white shadow-sm lg:col-span-3 max-h-[320px] lg:max-h-none overflow-hidden">
         <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
           <span className="text-sm font-bold text-slate-900">待盖章审批队列</span>
           <button
@@ -310,7 +343,7 @@ export const ReviewPage: React.FC<ReviewPageProps> = ({
       </div>
 
       {/* Right Split Workspace */}
-      <div className="flex flex-col rounded-xl border border-slate-200 bg-white shadow-sm lg:col-span-9 overflow-hidden">
+      <div className="flex flex-col rounded-xl border border-slate-200 bg-white shadow-sm lg:col-span-9 lg:overflow-hidden">
         {!detail ? (
           <div className="flex flex-1 flex-col items-center justify-center p-10 text-center space-y-3">
             <FilePlus2 className="h-12 w-12 text-slate-300" />
@@ -368,57 +401,147 @@ export const ReviewPage: React.FC<ReviewPageProps> = ({
                   <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700 border border-emerald-200">
                     <CheckCircle2 className="h-4 w-4" /> 已锁定待盖章终稿
                   </span>
-                ) : (
-                  <button
-                    disabled={!detail.can_approve}
-                    title={detail.can_approve ? '锁定当前版本为待盖章终稿' : detail.approve_block_reason}
-                    onClick={handleApprove}
-                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-45 disabled:cursor-not-allowed"
-                  >
-                    <CheckCircle2 className="h-3.5 w-3.5" /> 确认通过审批
-                  </button>
-                )}
+                ) : (() => {
+                  const meta = getEffectiveMeta(detail)
+                  const aiFull = meta.llm_status === 'completed'
+                  return (
+                    <button
+                      disabled={!detail.can_approve}
+                      title={
+                        !detail.can_approve
+                          ? detail.approve_block_reason
+                          : aiFull
+                          ? '锁定当前版本为待盖章终稿'
+                          : 'AI 未完整执行，需在人工通读合同后确认通过审批'
+                      }
+                      onClick={handleApprove}
+                      className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-45 disabled:cursor-not-allowed ${
+                        aiFull ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-amber-600 hover:bg-amber-700'
+                      }`}
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      {aiFull ? '确认通过审批' : '人工复核确认通过'}
+                    </button>
+                  )
+                })()}
               </div>
             </div>
 
-            {/* Contextual Banners */}
-            <div className="space-y-2 px-5 pt-3">
-              {!detail.llm_used && detail.llm_notice && (
-                <div className="flex items-center justify-between rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs text-amber-800">
-                  <span>⚠️ {detail.llm_notice}</span>
-                  <button onClick={onGoSettings} className="font-bold underline ml-3 shrink-0">
-                    去配置大模型
-                  </button>
-                </div>
-              )}
+            {/* 3-Stage Review Completion Status Bar */}
+            {(() => {
+              const meta = getEffectiveMeta(detail)
+              const unresolvedCount = detail.risks.filter(
+                (r) => r.user_action === 'pending' || r.user_action === 'modify',
+              ).length
+              const aiFull = meta.llm_status === 'completed'
+              const aiPartial = meta.llm_status === 'partial'
+              const failedRanges = meta.llm_failed_batches.map((b) => b.clause_range).filter(Boolean).join('、')
+              return (
+                <div className="space-y-2 px-5 pt-3">
+                  <div className="grid grid-cols-1 gap-2 rounded-lg border border-slate-200 bg-slate-50/90 p-2.5 text-xs sm:grid-cols-3">
+                    <div className="flex items-center justify-between rounded-md bg-white px-3 py-2 border border-slate-200/80">
+                      <span className="font-semibold text-slate-700">1. 红线规则扫描</span>
+                      <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
+                        已完成 · 命中 {meta.rule_hit_count} 条
+                      </span>
+                    </div>
 
-              {detail.possible_parent_reviews.length > 0 && (
-                <div className="flex items-center justify-between rounded-lg border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs text-indigo-800">
-                  <span>
-                    💡 检测到本文件与待修改合同 <b>《{detail.possible_parent_reviews[0].title}》</b> 相似度达{' '}
-                    {Math.round(detail.possible_parent_reviews[0].similarity * 100)}%，如需作为其修订版比对，可切换至原合同点击「上传修订版」。
-                  </span>
-                  <button
-                    onClick={() => selectContract(detail.possible_parent_reviews[0].contract_id)}
-                    className="font-bold underline ml-3 shrink-0"
-                  >
-                    跳转原合同
-                  </button>
-                </div>
-              )}
+                    <div className="flex items-center justify-between gap-2 rounded-md bg-white px-3 py-2 border border-slate-200/80">
+                      <span className="font-semibold text-slate-700 shrink-0">2. AI 语义审查</span>
+                      {aiFull ? (
+                        <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
+                          已完成 · 覆盖 {meta.llm_covered_clauses}/{meta.total_clauses} 条
+                          {meta.llm_batch_count > 1 ? `（${meta.llm_batch_count}批）` : ''}
+                        </span>
+                      ) : aiPartial ? (
+                        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                          部分完成 · 覆盖 {meta.llm_covered_clauses}/{meta.total_clauses} 条
+                        </span>
+                      ) : meta.llm_status === 'skipped' ? (
+                        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600">
+                          未执行（无条款）
+                        </span>
+                      ) : (
+                        <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-semibold text-rose-700">
+                          未执行（仅规则）
+                        </span>
+                      )}
+                    </div>
 
-              {detail.status === 'pending_revision' && (
-                <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs text-amber-900">
-                  📌 <b>当前 v{detail.latest_version_no} 文本快照已锁定：</b>你已标记风险项为「去修改」。请在线下 Word/WPS 修改完毕后点击右上角{' '}
-                  <b>「上传修订版 v{detail.latest_version_no + 1} 并比对」</b>，系统将自动对比前后变化并复核旧风险。
+                    <div className="flex items-center justify-between rounded-md bg-white px-3 py-2 border border-slate-200/80">
+                      <span className="font-semibold text-slate-700">3. 人工复核处置</span>
+                      {detail.status === 'approved_pre_seal' ? (
+                        <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
+                          已人工审批通过
+                        </span>
+                      ) : unresolvedCount > 0 ? (
+                        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                          待处置 {unresolvedCount} 条
+                        </span>
+                      ) : aiFull ? (
+                        <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
+                          已全部处置 · 可审批
+                        </span>
+                      ) : (
+                        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                          待人工通读确认
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {!aiFull && (
+                    <div
+                      className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3.5 py-2 text-xs ${
+                        aiPartial
+                          ? 'border-amber-300 bg-amber-50 text-amber-900'
+                          : 'border-rose-200 bg-rose-50 text-rose-900'
+                      }`}
+                    >
+                      <span>
+                        ⚠️{' '}
+                        {meta.llm_notice ||
+                          detail.llm_notice ||
+                          (aiPartial
+                            ? `AI 语义审查仅覆盖 ${meta.llm_covered_clauses}/${meta.total_clauses} 条条款，部分批次失败，请人工通读未覆盖条款。`
+                            : '本次大模型语义审查未执行，当前仅完成本地红线规则扫描，请配置大模型或人工通读后再确认审批。')}
+                        {failedRanges ? `（未覆盖区间：${failedRanges}）` : ''}
+                      </span>
+                      <button onClick={onGoSettings} className="font-bold underline ml-2 shrink-0">
+                        去配置大模型
+                      </button>
+                    </div>
+                  )}
+
+                  {detail.possible_parent_reviews.length > 0 && (
+                    <div className="flex items-center justify-between rounded-lg border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs text-indigo-800">
+                      <span>
+                        💡 检测到本文件与待修改合同 <b>《{detail.possible_parent_reviews[0].title}》</b> 相似度达{' '}
+                        {Math.round(detail.possible_parent_reviews[0].similarity * 100)}%，如需作为其修订版比对，可切换至原合同点击「上传修订版」。
+                      </span>
+                      <button
+                        onClick={() => selectContract(detail.possible_parent_reviews[0].contract_id)}
+                        className="font-bold underline ml-3 shrink-0"
+                      >
+                        跳转原合同
+                      </button>
+                    </div>
+                  )}
+
+                  {detail.status === 'pending_revision' && (
+                    <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs text-amber-900">
+                      📌 <b>当前 v{detail.latest_version_no} 文本快照已锁定：</b>你已标记风险项为「去修改」。请在线下 Word/WPS 修改完毕后点击右上角{' '}
+                      <b>「上传修订版 v{detail.latest_version_no + 1} 并比对」</b>，系统将自动对比前后变化并复核旧风险。
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
+              )
+            })()}
 
             {/* Split Pane: Clauses / Diff + Risks */}
-            <div className="grid flex-1 grid-cols-1 gap-4 overflow-hidden p-5 lg:grid-cols-12">
+            <div className="grid flex-1 grid-cols-1 gap-4 p-5 lg:grid-cols-12 lg:overflow-hidden">
               {/* Left Document / Diff Pane */}
-              <div className="flex flex-col overflow-hidden lg:col-span-6">
+              <div className="flex flex-col min-h-[240px] lg:min-h-0 lg:overflow-hidden lg:col-span-6">
                 <div className="mb-2 flex items-center justify-between">
                   <span className="text-xs font-bold text-slate-600">
                     {viewMode === 'diff' && detail.latest_diff
@@ -516,7 +639,7 @@ export const ReviewPage: React.FC<ReviewPageProps> = ({
               </div>
 
               {/* Right Risks List */}
-              <div className="flex flex-col overflow-hidden lg:col-span-6">
+              <div className="flex flex-col min-h-[240px] lg:min-h-0 lg:overflow-hidden lg:col-span-6">
                 <div className="mb-2 flex items-center justify-between">
                   <span className="text-xs font-bold text-slate-600">
                     风险清单与逐条处置（共 {detail.risks.length} 条）
@@ -527,11 +650,43 @@ export const ReviewPage: React.FC<ReviewPageProps> = ({
                 </div>
 
                 <div className="flex-1 overflow-y-auto space-y-2.5 pr-1">
-                  {detail.risks.length === 0 ? (
-                    <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-6 text-center text-xs text-emerald-800">
-                      ✅ 未检出高危或中危条款风险，可直接点击右上角「确认通过审批」。
-                    </div>
-                  ) : (
+                  {detail.risks.length === 0 ? (() => {
+                    const meta = getEffectiveMeta(detail)
+                    if (meta.llm_status === 'completed') {
+                      return (
+                        <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-6 text-center text-xs text-emerald-800">
+                          ✅ 本地红线规则与 AI 全文语义审查（已覆盖 {meta.llm_covered_clauses}/{meta.total_clauses} 条）均未检出风险，可直接点击右上角「确认通过审批」。
+                        </div>
+                      )
+                    }
+                    if (meta.llm_status === 'partial') {
+                      const failedRanges = meta.llm_failed_batches.map((b) => b.clause_range).filter(Boolean).join('、')
+                      return (
+                        <div className="rounded-lg border border-amber-300 bg-amber-50 p-5 text-xs text-amber-900 space-y-2">
+                          <div className="font-bold">⚠️ AI 审查未覆盖全部条款，请勿直接视为无风险</div>
+                          <p>
+                            当前仅覆盖 {meta.llm_covered_clauses}/{meta.total_clauses} 条条款
+                            {failedRanges ? `（未覆盖：${failedRanges}）` : ''}，红线规则与已覆盖批次未检出风险。请人工通读未覆盖条款后，再点击右上角「人工复核确认通过」。
+                          </p>
+                        </div>
+                      )
+                    }
+                    return (
+                      <div className="rounded-lg border border-amber-300 bg-amber-50 p-5 text-xs text-amber-900 space-y-2">
+                        <div className="font-bold">⚠️ 本次未执行 AI 深度语义审查，仅完成本地红线规则扫描</div>
+                        <p>
+                          本地红线规则未命中异常，但<b>不代表合同全文无风险</b>。建议先前往配置大模型复审，或由法务/经办人通读合同条款确认无误后，再点击右上角「人工复核确认通过」。
+                        </p>
+                        <button
+                          type="button"
+                          onClick={onGoSettings}
+                          className="inline-flex items-center rounded-md border border-amber-400 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
+                        >
+                          去配置大模型
+                        </button>
+                      </div>
+                    )
+                  })() : (
                     detail.risks.map((r) => {
                       const sevCls =
                         r.severity === 'high'

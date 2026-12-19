@@ -18,6 +18,7 @@ from app.schemas.finance import (
     PaymentCandidateContract,
     PaymentCreateRequest,
     PaymentGuardrailAlert,
+    PaymentGuardrailCheckItem,
     PaymentGuardrailCheckRequest,
     PaymentGuardrailResult,
     PaymentScanLlmOutput,
@@ -55,11 +56,42 @@ def _save_payment_scan_file(content: bytes, sha256: str, filename: str) -> str:
     return rel_path.as_posix()
 
 
+class ScheduleOwnershipError(ValueError):
+    """收付款节点不存在或不属于当前合同（硬校验拒绝，禁止特批覆盖）。"""
+
+
+_NON_SETTLEMENT_ROLE_PAT = re.compile(
+    r"(担保|保证人|保人|质押|抵押|见证|居间|监理|监管|鉴证|公证|托管|经办|介绍人|中间人)"
+)
+
+
+def _validate_schedule_belongs_to_contract(
+    conn: sqlite3.Connection,
+    contract_id: int,
+    schedule_id: int | None,
+) -> sqlite3.Row | None:
+    """硬校验：若指定了收付款节点，必须存在且严格归属于当前合同。"""
+    if schedule_id is None:
+        return None
+    sch = conn.execute(
+        "SELECT * FROM payment_schedules WHERE id = ?",
+        (schedule_id,),
+    ).fetchone()
+    if not sch:
+        raise ScheduleOwnershipError(f"指定的收付款节点 #{schedule_id} 不存在，无法关联")
+    if int(sch["contract_id"]) != int(contract_id):
+        raise ScheduleOwnershipError(
+            f"节点「{sch['milestone_name']}」(#{schedule_id}) 属于合同 #{sch['contract_id']}，"
+            f"不属于当前合同 #{contract_id}，禁止跨合同核销"
+        )
+    return sch
+
+
 def _get_contract_payee_baseline(conn: sqlite3.Connection, contract_id: int) -> tuple[str, str, int | None]:
-    """返回归档合同约定的 (收款单位名, 约定收款银行账号, counterparty_id)。"""
+    """返回归档合同约定的 (收款/结算单位名, 约定收款银行账号, counterparty_id)，跳过仅担保等非结算主体。"""
     rows = conn.execute(
         """
-        SELECT cp.party_name_raw, cp.bank_account, cp.counterparty_id, cp.is_designated_payee,
+        SELECT cp.party_role, cp.party_name_raw, cp.bank_account, cp.counterparty_id, cp.is_designated_payee,
                COALESCE(c.default_bank_account, '') AS cp_default_bank
         FROM contract_parties cp
         LEFT JOIN counterparties c ON c.id = cp.counterparty_id
@@ -70,9 +102,42 @@ def _get_contract_payee_baseline(conn: sqlite3.Connection, contract_id: int) -> 
     ).fetchall()
     if not rows:
         return "", "", None
-    r = rows[0]
+    settlement_rows = [
+        r for r in rows if r["is_designated_payee"] or not _NON_SETTLEMENT_ROLE_PAT.search(r["party_role"] or "")
+    ]
+    r = settlement_rows[0] if settlement_rows else rows[0]
     bank = (r["bank_account"] or r["cp_default_bank"] or "").strip()
     return (r["party_name_raw"] or "").strip(), bank, r["counterparty_id"]
+
+
+def _resolve_payment_counterparty_id(
+    conn: sqlite3.Connection,
+    contract_id: int,
+    payee_name_raw: str,
+) -> int | None:
+    """优先按付款单实际收款单位匹配该合同签约方或客商主数据，避免多方合同张冠李戴。"""
+    norm_payee = normalize_company_name(payee_name_raw)
+    if norm_payee:
+        p_rows = conn.execute(
+            """
+            SELECT counterparty_id, party_name_raw
+            FROM contract_parties
+            WHERE contract_id = ? AND is_our_entity = 0 AND counterparty_id IS NOT NULL
+            ORDER BY is_designated_payee DESC, sort_order ASC, id ASC
+            """,
+            (contract_id,),
+        ).fetchall()
+        for pr in p_rows:
+            if normalize_company_name(pr["party_name_raw"] or "") == norm_payee:
+                return int(pr["counterparty_id"])
+        cp_row = conn.execute(
+            "SELECT id FROM counterparties WHERE normalized_name = ? LIMIT 1",
+            (norm_payee,),
+        ).fetchone()
+        if cp_row:
+            return int(cp_row["id"])
+    _, _, baseline_cp_id = _get_contract_payee_baseline(conn, contract_id)
+    return baseline_cp_id
 
 
 def evaluate_payment_guardrails(
@@ -131,37 +196,35 @@ def evaluate_payment_guardrails(
             )
         )
 
+    # 硬校验：付款节点必须严格归属于当前合同（绝不允许静默跳过或跨合同通过）
+    sch = _validate_schedule_belongs_to_contract(conn, req.contract_id, req.schedule_id)
+
     # 防线 2：超对应付款节点余额
-    if req.schedule_id and req.amount_cents > 0:
-        sch = conn.execute(
-            "SELECT * FROM payment_schedules WHERE id = ? AND contract_id = ?",
-            (req.schedule_id, req.contract_id),
-        ).fetchone()
-        if sch:
-            sch_used = int(
-                conn.execute(
-                    """
-                    SELECT COALESCE(SUM(amount_cents), 0) AS s
-                    FROM payment_applications
-                    WHERE schedule_id = ? AND status IN ('pending', 'approved', 'paid')
-                    """,
-                    (req.schedule_id,),
-                ).fetchone()["s"]
-            )
-            rem_sch = int(sch["planned_amount_cents"]) - sch_used
-            if req.amount_cents > rem_sch:
-                is_over_schedule = True
-                alerts.append(
-                    PaymentGuardrailAlert(
-                        code="OVER_SCHEDULE_LIMIT",
-                        level="amber",
-                        title="超付款节点余额预警",
-                        detail=(
-                            f"节点「{sch['milestone_name']}」计划金额 ¥{sch['planned_amount_cents'] / 100:,.2f}，"
-                            f"剩余可用 ¥{max(0, rem_sch) / 100:,.2f}，本次申请 ¥{req.amount_cents / 100:,.2f}。"
-                        ),
-                    )
+    if sch is not None and req.amount_cents > 0:
+        sch_used = int(
+            conn.execute(
+                """
+                SELECT COALESCE(SUM(amount_cents), 0) AS s
+                FROM payment_applications
+                WHERE schedule_id = ? AND contract_id = ? AND status IN ('pending', 'approved', 'paid')
+                """,
+                (req.schedule_id, req.contract_id),
+            ).fetchone()["s"]
+        )
+        rem_sch = int(sch["planned_amount_cents"]) - sch_used
+        if req.amount_cents > rem_sch:
+            is_over_schedule = True
+            alerts.append(
+                PaymentGuardrailAlert(
+                    code="OVER_SCHEDULE_LIMIT",
+                    level="amber",
+                    title="超付款节点余额预警",
+                    detail=(
+                        f"节点「{sch['milestone_name']}」计划金额 ¥{sch['planned_amount_cents'] / 100:,.2f}，"
+                        f"剩余可用 ¥{max(0, rem_sch) / 100:,.2f}，本次申请 ¥{req.amount_cents / 100:,.2f}。"
+                    ),
                 )
+            )
 
     # 防线 3：收款户名 / 银行账号防诈校验
     if req.payee_name_raw.strip() and expected_payee:
@@ -226,6 +289,172 @@ def evaluate_payment_guardrails(
         else 0
     )
 
+    # 逐项生成四重防线明细状态（绝不把未填/未检项误报为“已通过”）
+    contract_sch_count = int(
+        conn.execute(
+            "SELECT COUNT(*) AS cnt FROM payment_schedules WHERE contract_id = ? AND status != 'paid'",
+            (req.contract_id,),
+        ).fetchone()["cnt"]
+    )
+    checks: list[PaymentGuardrailCheckItem] = []
+
+    if is_over_contract:
+        checks.append(
+            PaymentGuardrailCheckItem(
+                key="contract_limit",
+                label="① 合同生效总额",
+                status="alert",
+                summary=f"累计将超生效总额 ¥{(projected_cents - eff_cents) / 100:,.2f}",
+            )
+        )
+    elif pricing_mode != "fixed_amount":
+        checks.append(
+            PaymentGuardrailCheckItem(
+                key="contract_limit",
+                label="① 合同生效总额",
+                status="skipped",
+                summary="框架协议无固定总额上限",
+            )
+        )
+    elif req.amount_cents <= 0:
+        checks.append(
+            PaymentGuardrailCheckItem(
+                key="contract_limit",
+                label="① 合同生效总额",
+                status="pending_input",
+                summary="待填写本次申请金额",
+            )
+        )
+    else:
+        checks.append(
+            PaymentGuardrailCheckItem(
+                key="contract_limit",
+                label="① 合同生效总额",
+                status="passed",
+                summary=f"预计累计执行 {pct}%，未超合同生效总额",
+            )
+        )
+
+    if is_over_schedule:
+        checks.append(
+            PaymentGuardrailCheckItem(
+                key="schedule_limit",
+                label="② 付款节点余额",
+                status="alert",
+                summary=f"节点「{sch['milestone_name']}」剩余可用额度不足" if sch else "超出对应付款节点余额",
+            )
+        )
+    elif sch is not None and req.amount_cents > 0:
+        checks.append(
+            PaymentGuardrailCheckItem(
+                key="schedule_limit",
+                label="② 付款节点余额",
+                status="passed",
+                summary=f"节点「{sch['milestone_name']}」余额充足",
+            )
+        )
+    elif contract_sch_count > 0:
+        checks.append(
+            PaymentGuardrailCheckItem(
+                key="schedule_limit",
+                label="② 付款节点余额",
+                status="pending_input",
+                summary=f"该合同有 {contract_sch_count} 个未结付款节点，尚未选择对应节点",
+            )
+        )
+    else:
+        checks.append(
+            PaymentGuardrailCheckItem(
+                key="schedule_limit",
+                label="② 付款节点余额",
+                status="skipped",
+                summary="该合同未设置付款节点计划",
+            )
+        )
+
+    has_payee_in = bool(req.payee_name_raw.strip())
+    has_bank_in = bool(req.bank_account_raw.strip())
+    if is_account_mismatch:
+        checks.append(
+            PaymentGuardrailCheckItem(
+                key="payee_account",
+                label="③ 户名与账号防诈",
+                status="alert",
+                summary="收款单位或银行账号与归档合同约定不符",
+            )
+        )
+    elif expected_payee and not has_payee_in:
+        checks.append(
+            PaymentGuardrailCheckItem(
+                key="payee_account",
+                label="③ 户名与账号防诈",
+                status="pending_input",
+                summary="待补充收款单位全称以核对合同约定",
+            )
+        )
+    elif expected_bank and not has_bank_in:
+        checks.append(
+            PaymentGuardrailCheckItem(
+                key="payee_account",
+                label="③ 户名与账号防诈",
+                status="pending_input",
+                summary="合同已登记约定银行账号，待补充本次收款账号以完成防诈校验",
+            )
+        )
+    elif not expected_payee and not expected_bank:
+        checks.append(
+            PaymentGuardrailCheckItem(
+                key="payee_account",
+                label="③ 户名与账号防诈",
+                status="skipped",
+                summary="归档合同未登记收款基准户名/账号",
+            )
+        )
+    else:
+        checks.append(
+            PaymentGuardrailCheckItem(
+                key="payee_account",
+                label="③ 户名与账号防诈",
+                status="passed",
+                summary=(
+                    "收款户名与银行账号均与合同一致"
+                    if expected_bank
+                    else "收款户名与合同一致（合同未登记银行账号）"
+                ),
+            )
+        )
+
+    if is_dup:
+        checks.append(
+            PaymentGuardrailCheckItem(
+                key="duplicate_check",
+                label="④ 7天重复申请",
+                status="alert",
+                summary="检测到 7 天内存在同合同同金额申请",
+            )
+        )
+    elif req.amount_cents <= 0:
+        checks.append(
+            PaymentGuardrailCheckItem(
+                key="duplicate_check",
+                label="④ 7天重复申请",
+                status="pending_input",
+                summary="待填写金额后检查重复申请",
+            )
+        )
+    else:
+        checks.append(
+            PaymentGuardrailCheckItem(
+                key="duplicate_check",
+                label="④ 7天重复申请",
+                status="passed",
+                summary="近 7 天未发现同合同同金额重复请款",
+            )
+        )
+
+    passed_cnt = sum(1 for ch in checks if ch.status == "passed")
+    pending_cnt = sum(1 for ch in checks if ch.status == "pending_input")
+
     return PaymentGuardrailResult(
         contract_id=req.contract_id,
         contract_title=c["title"],
@@ -244,6 +473,10 @@ def evaluate_payment_guardrails(
         is_account_mismatch=is_account_mismatch,
         is_suspected_duplicate=is_dup,
         alerts=alerts,
+        checks=checks,
+        passed_check_count=passed_cnt,
+        pending_check_count=pending_cnt,
+        total_check_count=len(checks),
     )
 
 
@@ -303,7 +536,7 @@ def _match_payable_contracts(
     ref_title: str,
     payee_name: str,
     milestone_hint: str,
-) -> tuple[list[PaymentCandidateContract], int | None, int | None]:
+) -> tuple[list[PaymentCandidateContract], int | None, int | None, str, str]:
     rows = conn.execute(
         """
         SELECT * FROM contracts
@@ -332,15 +565,29 @@ def _match_payable_contracts(
         )
 
         score = 0.0
-        if ref_no and c["contract_no"] and ref_no.lower() == c["contract_no"].lower():
+        reasons: list[str] = []
+        if ref_no and c["contract_no"] and ref_no.strip().lower() == c["contract_no"].strip().lower():
             score += 0.60
+            reasons.append(f"合同编号精确命中（{c['contract_no']}）")
         if payee_name and exp_payee:
             if normalize_company_name(payee_name) == normalize_company_name(exp_payee):
                 score += 0.35
+                reasons.append("收款单位完全一致")
             else:
-                score += 0.25 * difflib.SequenceMatcher(None, payee_name, exp_payee).ratio()
+                ratio = difflib.SequenceMatcher(None, payee_name, exp_payee).ratio()
+                if ratio >= 0.55:
+                    score += 0.25 * ratio
+                    reasons.append(f"收款单位相似（{int(round(ratio * 100))}%）")
         if ref_title and c["title"]:
-            score += 0.25 * difflib.SequenceMatcher(None, ref_title, c["title"]).ratio()
+            t_ratio = difflib.SequenceMatcher(None, ref_title, c["title"]).ratio()
+            if t_ratio >= 0.45:
+                score += 0.25 * t_ratio
+                reasons.append(f"合同标题相似（{int(round(t_ratio * 100))}%）")
+
+        final_score = round(min(1.0, score), 3)
+        if not reasons:
+            reasons.append("未命中合同编号、收款单位或标题")
+        conf = "high" if final_score >= 0.60 else ("medium" if final_score >= 0.35 else "low")
 
         candidates.append(
             PaymentCandidateContract(
@@ -353,12 +600,41 @@ def _match_payable_contracts(
                 inflight_cents=inflight,
                 payee_name=exp_payee,
                 bank_account=exp_bank,
-                score=round(min(1.0, score), 3),
+                score=final_score,
+                confidence=conf,  # type: ignore[arg-type]
+                match_reasons=reasons,
             )
         )
 
     candidates.sort(key=lambda x: x.score, reverse=True)
-    matched_cid = candidates[0].contract_id if (candidates and candidates[0].score >= 0.25) else (candidates[0].contract_id if candidates else None)
+
+    # 仅在高置信度且无并列歧义时自动绑定；0 分、低置信度或前两名得分相近时留给经办人手动确认
+    matched_cid: int | None = None
+    match_confidence = "none"
+    match_status_message = ""
+    if not candidates:
+        match_status_message = "当前合同库中尚无已归档的付款合同，请先归档合同。"
+    else:
+        top1 = candidates[0]
+        is_tie = len(candidates) >= 2 and (top1.score - candidates[1].score) < 0.10 and top1.score < 0.90
+        if top1.score < 0.35:
+            matched_cid = None
+            match_confidence = "low" if top1.score > 0 else "none"
+            match_status_message = (
+                f"未检测到足够匹配依据（最高置信度 {int(round(top1.score * 100))}%），"
+                "系统未自动绑定合同，请根据下方候选列表人工确认。"
+            )
+        elif is_tie:
+            matched_cid = None
+            match_confidence = "low"
+            match_status_message = (
+                f"检测到多份得分相近的候选合同（最高 {int(round(top1.score * 100))}%），"
+                "为防错挂合同，请核对匹配依据后手动确认绑定。"
+            )
+        else:
+            matched_cid = top1.contract_id
+            match_confidence = top1.confidence
+            match_status_message = f"已自动匹配《{top1.title}》（依据：{'；'.join(top1.match_reasons)}）"
 
     matched_sid: int | None = None
     if matched_cid:
@@ -380,7 +656,7 @@ def _match_payable_contracts(
                 if unpaid:
                     matched_sid = int(unpaid["id"])
 
-    return candidates[:10], matched_cid, matched_sid
+    return candidates[:10], matched_cid, matched_sid, match_confidence, match_status_message
 
 
 async def scan_payment_application(
@@ -430,7 +706,7 @@ async def scan_payment_application(
         llm_notice = f"大模型未就绪，已使用本地规则预填付款申请单字段（原因：{exc}）"
 
     with db_session() as conn:
-        candidates, matched_cid, matched_sid = _match_payable_contracts(
+        candidates, matched_cid, matched_sid, match_conf, match_msg = _match_payable_contracts(
             conn,
             ref_no=data["referenced_contract_no"],
             ref_title=data["referenced_contract_title"],
@@ -468,6 +744,8 @@ async def scan_payment_application(
         referenced_contract_title=data["referenced_contract_title"],
         matched_contract_id=matched_cid,
         matched_schedule_id=matched_sid,
+        match_confidence=match_conf,  # type: ignore[arg-type]
+        match_status_message=match_msg,
         candidates=candidates,
         guardrail=guardrail,
     )
@@ -476,19 +754,31 @@ async def scan_payment_application(
 def _refresh_schedule_status(conn: sqlite3.Connection, schedule_id: int | None) -> None:
     if not schedule_id:
         return
-    sch = conn.execute("SELECT planned_amount_cents FROM payment_schedules WHERE id = ?", (schedule_id,)).fetchone()
+    sch = conn.execute(
+        "SELECT contract_id, planned_amount_cents FROM payment_schedules WHERE id = ?",
+        (schedule_id,),
+    ).fetchone()
     if not sch:
         return
+    sch_cid = int(sch["contract_id"])
     paid_p = int(
         conn.execute(
-            "SELECT COALESCE(SUM(amount_cents), 0) AS s FROM payment_applications WHERE schedule_id = ? AND status = 'paid'",
-            (schedule_id,),
+            """
+            SELECT COALESCE(SUM(amount_cents), 0) AS s
+            FROM payment_applications
+            WHERE schedule_id = ? AND contract_id = ? AND status = 'paid'
+            """,
+            (schedule_id, sch_cid),
         ).fetchone()["s"]
     )
     rec_p = int(
         conn.execute(
-            "SELECT COALESCE(SUM(amount_cents), 0) AS s FROM receipt_records WHERE schedule_id = ?",
-            (schedule_id,),
+            """
+            SELECT COALESCE(SUM(amount_cents), 0) AS s
+            FROM receipt_records
+            WHERE schedule_id = ? AND contract_id = ?
+            """,
+            (schedule_id, sch_cid),
         ).fetchone()["s"]
     )
     done = paid_p + rec_p
@@ -566,7 +856,7 @@ def create_payment_application(
     if guard.has_risk_alert and not payload.override_reason.strip():
         raise ValueError("当前付款申请触发了财务风控预警，必须填写特批放行原因才能保存")
 
-    _, _, cp_id = _get_contract_payee_baseline(conn, payload.contract_id)
+    cp_id = _resolve_payment_counterparty_id(conn, payload.contract_id, payload.payee_name_raw)
     apply_no = _generate_doc_no(conn, "payment_applications", "apply_no", "PAY")
 
     cur = conn.execute(
@@ -716,6 +1006,7 @@ def create_receipt_record(conn: sqlite3.Connection, payload: ReceiptCreateReques
     c = conn.execute("SELECT * FROM contracts WHERE id = ?", (payload.contract_id,)).fetchone()
     if not c:
         raise KeyError("收款合同不存在")
+    _validate_schedule_belongs_to_contract(conn, payload.contract_id, payload.schedule_id)
     customer_name, _, cp_id = _get_contract_payee_baseline(conn, payload.contract_id)
     rec_no = _generate_doc_no(conn, "receipt_records", "receipt_no", "REC")
     cur = conn.execute(

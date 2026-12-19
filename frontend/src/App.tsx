@@ -49,6 +49,13 @@ export default function App() {
   const [taskDrawerOpen, setTaskDrawerOpen] = useState(false)
   const [openedTask, setOpenedTask] = useState<BackgroundTask | null>(null)
   const [focusReviewContractId, setFocusReviewContractId] = useState<number | null>(null)
+  const [focusArchiveMatchContractId, setFocusArchiveMatchContractId] = useState<number | null>(null)
+  const [focusFinanceTarget, setFocusFinanceTarget] = useState<{
+    tab: 'payment' | 'receipt'
+    contractId: number
+    scheduleId?: number | null
+  } | null>(null)
+  const [focusReportKeyword, setFocusReportKeyword] = useState<string | null>(null)
   const mainRef = useRef<HTMLElement | null>(null)
 
   useEffect(() => {
@@ -158,6 +165,14 @@ export default function App() {
 
   const handleLogout = async () => {
     await api.logout()
+    try {
+      window.sessionStorage.removeItem('contract_mgr_active_staging_id')
+      window.sessionStorage.removeItem('qidun_draft_archive_step3_v1')
+      window.sessionStorage.removeItem('qidun_draft_finance_payment_v1')
+      window.sessionStorage.removeItem('qidun_draft_finance_receipt_v1')
+    } catch {
+      // ignore storage errors
+    }
     await refreshSystem()
   }
 
@@ -211,7 +226,7 @@ export default function App() {
           </div>
           <div>
             <div className="text-sm font-bold text-white">契盾 · 本地合同管家</div>
-            <div className="text-[11px] text-slate-400">v1.3.0 · 本地智能合同管家</div>
+            <div className="text-[11px] text-slate-400">v1.4.0 · 本地智能合同管家</div>
           </div>
         </div>
 
@@ -324,7 +339,27 @@ export default function App() {
 
         <main ref={mainRef} className="flex-1 overflow-y-auto p-6">
           {nav === 'dashboard' && (
-            <DashboardPage selectedEntityId={selectedEntity} onNavigate={(k) => setNav(k)} onNotify={notify} />
+            <DashboardPage
+              selectedEntityId={selectedEntity}
+              onNavigate={(k) => setNav(k)}
+              onOpenReviewContract={(cid) => {
+                setFocusReviewContractId(cid)
+                setNav('review')
+              }}
+              onOpenArchiveContract={(cid) => {
+                setFocusArchiveMatchContractId(cid)
+                setNav('archive')
+              }}
+              onOpenFinanceTarget={(target) => {
+                setFocusFinanceTarget(target)
+                setNav('finance')
+              }}
+              onOpenReportContract={(kw) => {
+                setFocusReportKeyword(kw)
+                setNav('reports')
+              }}
+              onNotify={notify}
+            />
           )}
           {nav === 'review' && (
             <ReviewPage
@@ -351,6 +386,8 @@ export default function App() {
                 setFocusReviewContractId(cid)
                 setNav('review')
               }}
+              focusMatchContractId={focusArchiveMatchContractId}
+              onConsumeFocusMatchContract={() => setFocusArchiveMatchContractId(null)}
             />
           )}
           {nav === 'finance' && (
@@ -360,9 +397,18 @@ export default function App() {
               onTaskSubmitted={handleTaskSubmitted}
               openedTask={openedTask?.result_nav === 'finance' ? openedTask : null}
               onConsumeOpenedTask={() => setOpenedTask(null)}
+              focusTarget={focusFinanceTarget}
+              onConsumeFocusTarget={() => setFocusFinanceTarget(null)}
             />
           )}
-          {nav === 'reports' && <ReportsPage selectedEntityId={selectedEntity} onNotify={notify} />}
+          {nav === 'reports' && (
+            <ReportsPage
+              selectedEntityId={selectedEntity}
+              onNotify={notify}
+              initialKeyword={focusReportKeyword}
+              onConsumeInitialKeyword={() => setFocusReportKeyword(null)}
+            />
+          )}
           {nav === 'tasks' && (
             <TaskListPage
               tasks={tasks}

@@ -10,18 +10,32 @@ import {
 interface ReportsPageProps {
   selectedEntityId: string
   onNotify: (msg: string) => void
+  initialKeyword?: string | null
+  onConsumeInitialKeyword?: () => void
 }
 
 function fmtCents(c: number): string {
   return '¥' + (c / 100).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 }
 
-export const ReportsPage: React.FC<ReportsPageProps> = ({ selectedEntityId, onNotify }) => {
+export const ReportsPage: React.FC<ReportsPageProps> = ({
+  selectedEntityId,
+  onNotify,
+  initialKeyword,
+  onConsumeInitialKeyword,
+}) => {
   const [ledger, setLedger] = useState<'contracts' | 'cashflow' | 'counterparties'>('contracts')
   const [keyword, setKeyword] = useState('')
   const [direction, setDirection] = useState('ALL')
   const [cpRole, setCpRole] = useState('all')
   const [onlyAlerts, setOnlyAlerts] = useState(false)
+
+  useEffect(() => {
+    if (!initialKeyword) return
+    setLedger('contracts')
+    setKeyword(initialKeyword)
+    onConsumeInitialKeyword?.()
+  }, [initialKeyword])
 
   const [contractRows, setContractRows] = useState<ContractLedgerRow[]>([])
   const [cashflowRows, setCashflowRows] = useState<CashflowLedgerRow[]>([])
@@ -45,10 +59,23 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({ selectedEntityId, onNo
     loadData()
   }, [ledger, selectedEntityId, direction, cpRole, onlyAlerts, keyword])
 
+  const currentRowCount =
+    ledger === 'contracts'
+      ? contractRows.length
+      : ledger === 'cashflow'
+      ? cashflowRows.length
+      : cpRows.length
+
   const handleExport = async () => {
     try {
-      await api.exportLedgerExcel(ledger, { our_entity_id: selectedEntityId, direction, keyword })
-      onNotify('📥 已成功导出带样式的 Excel 台账文件（.xlsx）')
+      await api.exportLedgerExcel(ledger, {
+        our_entity_id: selectedEntityId,
+        direction: ledger === 'contracts' ? direction : undefined,
+        role: ledger === 'counterparties' ? cpRole : undefined,
+        only_alerts: ledger === 'cashflow' ? onlyAlerts : undefined,
+        keyword,
+      })
+      onNotify(`📥 已按当前筛选导出 ${currentRowCount} 条台账记录（.xlsx）`)
     } catch (err: unknown) {
       onNotify(`导出失败：${err instanceof Error ? err.message : String(err)}`)
     }
@@ -119,7 +146,7 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({ selectedEntityId, onNo
             onClick={handleExport}
             className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
           >
-            <FileSpreadsheet className="h-4 w-4" /> 导出 Excel (.xlsx)
+            <FileSpreadsheet className="h-4 w-4" /> 导出当前筛选（共 {currentRowCount} 条）.xlsx
           </button>
         </div>
       </div>
@@ -184,7 +211,14 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({ selectedEntityId, onNo
                       <td className="px-4 py-3 font-mono font-bold text-slate-900">
                         {r.pricing_mode === 'framework_open' ? '无固定总额' : fmtCents(r.effective_amount_cents)}
                       </td>
-                      <td className="px-4 py-3 font-mono">{fmtCents(r.executed_cents)}</td>
+                      <td className="px-4 py-3 font-mono">
+                        <div>{fmtCents(r.executed_cents)}</div>
+                        {(r.unallocated_receipt_cents || 0) > 0 && (
+                          <div className="text-[10.5px] text-amber-700">
+                            含未分配回款 {fmtCents(r.unallocated_receipt_cents || 0)}
+                          </div>
+                        )}
+                      </td>
                       <td className="px-4 py-3">
                         {r.remaining_cents === null ? (
                           <span className="text-slate-400">按次统计</span>
@@ -314,16 +348,30 @@ export const ReportsPage: React.FC<ReportsPageProps> = ({ selectedEntityId, onNo
                 ) : (
                   cpRows.map((m) => (
                     <tr key={m.counterparty_id} className="hover:bg-slate-50">
-                      <td className="px-4 py-3 font-bold text-slate-900">{m.name}</td>
+                      <td className="px-4 py-3 font-bold text-slate-900">
+                        <div>{m.name}</div>
+                        {m.needs_allocation_review && (
+                          <span
+                            title={m.allocation_note}
+                            className="mt-1 inline-block rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800"
+                          >
+                            ⚠️ 待核对（多方分配规则缺失）
+                          </span>
+                        )}
+                      </td>
                       <td className="px-4 py-3 space-x-1">
                         {m.roles.map((r) => (
                           <span
                             key={r}
                             className={`rounded-full px-2 py-0.5 font-semibold ${
-                              r === 'customer' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-800'
+                              r === 'customer'
+                                ? 'bg-emerald-50 text-emerald-700'
+                                : r === 'vendor'
+                                ? 'bg-amber-50 text-amber-800'
+                                : 'bg-slate-100 text-slate-600'
                             }`}
                           >
-                            {r === 'customer' ? '客户' : '供应商'}
+                            {r === 'customer' ? '客户' : r === 'vendor' ? '供应商' : '非结算参与方'}
                           </span>
                         ))}
                       </td>

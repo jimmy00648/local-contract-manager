@@ -82,6 +82,9 @@ def export_ledger_xlsx(
     ledger: str = Query(default="contracts", pattern="^(contracts|cashflow|counterparties)$"),
     our_entity_id: int | None = Query(default=None),
     direction: str | None = Query(default=None),
+    role: str = Query(default="all", pattern="^(all|vendor|customer|both)$"),
+    only_alerts: bool = Query(default=False),
+    cf_type: str = Query(default="all", pattern="^(all|payment|receipt)$"),
     keyword: str | None = Query(default=None),
     conn: sqlite3.Connection = Depends(get_db),
 ) -> Response:
@@ -90,6 +93,9 @@ def export_ledger_xlsx(
         ledger=ledger,
         our_entity_id=our_entity_id,
         direction=direction,
+        role=role,
+        only_alerts=only_alerts,
+        cf_type=cf_type,
         keyword=keyword,
     )
     encoded = quote(filename)

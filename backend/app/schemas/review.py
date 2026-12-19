@@ -118,6 +118,23 @@ class ReviewQueueItem(BaseModel):
     updated_at: str
 
 
+class ReviewBatchFailure(BaseModel):
+    batch_index: int
+    clause_range: str
+    error: str = ""
+
+
+class ReviewExecutionMeta(BaseModel):
+    rule_engine_done: bool = True
+    rule_hit_count: int = 0
+    llm_status: Literal["completed", "partial", "failed", "skipped"] = "skipped"
+    total_clauses: int = 0
+    llm_covered_clauses: int = 0
+    llm_batch_count: int = 0
+    llm_failed_batches: list[ReviewBatchFailure] = Field(default_factory=list)
+    llm_notice: str = ""
+
+
 class ReviewDetailResponse(BaseModel):
     contract_id: int
     title: str
@@ -136,6 +153,7 @@ class ReviewDetailResponse(BaseModel):
     approve_block_reason: str = ""
     llm_used: bool = True
     llm_notice: str = ""
+    review_meta: ReviewExecutionMeta = Field(default_factory=ReviewExecutionMeta)
     possible_parent_reviews: list[PossibleParentReview] = Field(default_factory=list)
 
 

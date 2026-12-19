@@ -124,6 +124,7 @@ CREATE TABLE IF NOT EXISTS contract_versions (
     raw_text TEXT NOT NULL DEFAULT '',
     normalized_text TEXT NOT NULL DEFAULT '',
     clauses_json TEXT NOT NULL DEFAULT '[]',
+    review_meta_json TEXT NOT NULL DEFAULT '{}',
     text_simhash TEXT DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
     UNIQUE (contract_id, stage, version_no)

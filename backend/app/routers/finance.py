@@ -71,6 +71,11 @@ def check_guardrails(
         return payment_svc.evaluate_payment_guardrails(conn, payload)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND", "message": str(exc)}) from exc
+    except payment_svc.ScheduleOwnershipError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"error_code": "SCHEDULE_CONTRACT_MISMATCH", "message": str(exc)},
+        ) from exc
 
 
 @router.post("/payments", response_model=PaymentApplicationOut, status_code=201)
@@ -82,6 +87,11 @@ def create_payment(
         return payment_svc.create_payment_application(conn, payload)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND", "message": str(exc)}) from exc
+    except payment_svc.ScheduleOwnershipError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"error_code": "SCHEDULE_CONTRACT_MISMATCH", "message": str(exc)},
+        ) from exc
     except ValueError as exc:
         raise HTTPException(
             status_code=409,
@@ -133,6 +143,11 @@ def create_receipt(
         return payment_svc.create_receipt_record(conn, payload)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND", "message": str(exc)}) from exc
+    except payment_svc.ScheduleOwnershipError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={"error_code": "SCHEDULE_CONTRACT_MISMATCH", "message": str(exc)},
+        ) from exc
 
 
 @router.get("/receipts", response_model=list[ReceiptRecordOut])
